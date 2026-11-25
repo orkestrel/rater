@@ -18,7 +18,9 @@ import {
 	buildWorksheetStep,
 	buildWorksheetSteps,
 	copyResult,
+	findRepeatedIds,
 	findRepeatedLines,
+	findRepeatedParts,
 	findUnansweredParts,
 	isLineDefinition,
 	isRatingDefinition,
@@ -380,6 +382,60 @@ describe('helpers — settleResult', () => {
 		expect(settled.success).toBe(!hasNamedCause(settled))
 		expect(settled).not.toBe(lying)
 		expect(types.isProxy(settled)).toBe(false)
+	})
+})
+
+describe('helpers — repeated ids in an answer', () => {
+	const rate = createLine('answered', 5).rate
+	const factor = { id: 'value', applied: true, value: 17, fallback: false }
+	const group = { id: 'group', applied: true, value: 17, factors: [factor] }
+	const contradicting = { ...group, applied: false, value: 999 }
+
+	it.each<[string, readonly string[], readonly string[]]>([
+		['none', [], []],
+		['distinct ids', ['a', 'b'], []],
+		['one id twice', ['a', 'b', 'a'], ['a']],
+		['one id three times', ['a', 'a', 'a'], ['a']],
+		['two ids in the order they repeat', ['a', 'b', 'b', 'a'], ['b', 'a']],
+	])('finds the ids of %s once each', (_name, ids, repeated) => {
+		expect(findRepeatedIds(ids)).toEqual(repeated)
+	})
+
+	it.each([
+		['a contradicting repeat', [group, contradicting]],
+		['an identical repeat', [group, group]],
+		['three entries', [group, contradicting, group]],
+	])('names a group listed as %s once, and settles the answer as malformed', (_name, groups) => {
+		const answer = createAnsweredResult({ groups })
+		expect(findRepeatedParts(answer)).toEqual([{ group: 'group' }])
+		const settled = settleResult(answer, rate)
+		expect(settled.success).toBe(false)
+		expect(settled.refusals).toEqual([{ cause: 'malformed', group: 'group' }])
+	})
+
+	it.each([
+		['a contradicting repeat', [factor, { ...factor, applied: false, value: 999 }]],
+		['an identical repeat', [factor, factor]],
+		['three entries', [factor, { ...factor, value: 999 }, factor]],
+	])('names a factor listed as %s once, and settles the answer as malformed', (_name, factors) => {
+		const answer = createAnsweredResult({ groups: [{ ...group, factors }] })
+		expect(findRepeatedParts(answer)).toEqual([{ group: 'group', factor: 'value' }])
+		const settled = settleResult(answer, rate)
+		expect(settled.success).toBe(false)
+		expect(settled.refusals).toEqual([{ cause: 'malformed', group: 'group', factor: 'value' }])
+	})
+
+	it('names a factor repeated in each entry of a repeated group once', () => {
+		const twice = { ...group, factors: [factor, factor] }
+		expect(findRepeatedParts(createAnsweredResult({ groups: [twice, twice] }))).toEqual([
+			{ group: 'group' },
+			{ group: 'group', factor: 'value' },
+		])
+	})
+
+	it('finds nothing in an answer whose ids are distinct', () => {
+		expect(findRepeatedParts(createAnsweredResult())).toEqual([])
+		expect(settleResult(createAnsweredResult(), rate).success).toBe(true)
 	})
 })
 

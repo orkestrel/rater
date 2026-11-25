@@ -1213,6 +1213,22 @@ describe('Rater — an injected engine it cannot trust', () => {
 		rater.destroy()
 	})
 
+	it('a success that lists a group twice, the second contradicting the first, is malformed for that group', () => {
+		const answered = createAnsweredResult()
+		const [first] = answered.groups
+		if (first === undefined) throw new Error('expected a group')
+		const answer = createAnsweredResult({
+			groups: [first, { ...first, applied: false, value: 999 }],
+		})
+		const rater = createRater({ engine: createStubEngine(answer) })
+		const result = rater.rate([createLine('answered', 5)], createSubject())
+		expect(result.success).toBe(false)
+		expect(result.total).toBeUndefined()
+		expect(result.refusals).toEqual([{ cause: 'malformed', group: 'group', path: ['answered'] }])
+		expect(result.lines[0]?.worksheet.groups[0]?.value).toBe(17)
+		rater.destroy()
+	})
+
 	it('a success that omits an enabled factor is malformed for that factor and its group', () => {
 		const quote = buildLineDefinition('quote', 'Quote', createQuoteRate())
 		const answer = createAnsweredResult({

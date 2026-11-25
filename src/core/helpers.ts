@@ -412,6 +412,71 @@ export function findUnansweredParts(
 }
 
 /**
+ * Finds each id a list holds more than once.
+ *
+ * @param ids - The ids, in order
+ * @returns Each repeated id once, in the order its second occurrence appears
+ *
+ * @example
+ * ```ts
+ * import { findRepeatedIds } from '@orkestrel/rater'
+ *
+ * findRepeatedIds(['a', 'b', 'a', 'a', 'c', 'b']) // ['a', 'b']
+ * ```
+ */
+export function findRepeatedIds(ids: readonly string[]): readonly string[] {
+	return [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))]
+}
+
+/**
+ * Finds each group id a result lists more than once, and each factor id one of its groups lists
+ * more than once.
+ *
+ * @remarks
+ * An entry that repeats an id is refused whatever it holds, because a worksheet reads the first
+ * entry and a completeness check reads the last. Each repeated id is named once, however many
+ * entries repeat it.
+ *
+ * @param result - The result the engine answered with
+ * @returns The `group`, and the `factor` where a factor repeats, of each repeated id
+ *
+ * @example
+ * ```ts
+ * import { findRepeatedParts } from '@orkestrel/rater'
+ *
+ * const group = { id: 'charge', applied: true, value: 100, factors: [] }
+ * findRepeatedParts({
+ * 	reasoning: 'quantitative',
+ * 	value: 100,
+ * 	groups: [group, group],
+ * 	count: 1,
+ * 	success: true,
+ * 	trace: [],
+ * 	refusals: [],
+ * 	faults: [],
+ * 	repairs: [],
+ * 	defaulted: [],
+ * }) // [{ group: 'charge' }]
+ * ```
+ */
+export function findRepeatedParts(
+	result: QuantitativeResult,
+): ReadonlyArray<Pick<ReasonRefusal, 'group' | 'factor'>> {
+	const groups = findRepeatedIds(result.groups.map((group) => group.id)).map(
+		(group): Pick<ReasonRefusal, 'group' | 'factor'> => ({ group }),
+	)
+	const factors = result.groups.flatMap((group) =>
+		findRepeatedIds(group.factors.map((factor) => factor.id)).map(
+			(factor): Pick<ReasonRefusal, 'group' | 'factor'> => ({ group: group.id, factor }),
+		),
+	)
+	return [...groups, ...factors].filter(
+		(part, index, all) =>
+			all.findIndex((held) => held.group === part.group && held.factor === part.factor) === index,
+	)
+}
+
+/**
  * Finds each line whose id an earlier line of the list holds.
  *
  * @param lines - The lines of one rating, in order
@@ -442,9 +507,9 @@ export function findRepeatedLines(lines: readonly LineDefinition[]): readonly Re
  * @remarks
  * The answer is read once, through {@link copyResult}, and every verdict follows from that copy.
  * An answer that is no quantitative result is `malformed` alone. A success beside a refusal or a
- * fault, beside each enabled group or factor the answer omits, and beside a value that is not a
- * finite number, fails closed with one `malformed` refusal for each, the omitted part in `group`
- * and `factor` and the value in `actual`. A failure that names no refusal and no fault is
+ * fault, beside each enabled group or factor the answer omits, beside each group or factor id it
+ * lists more than once, and beside a value that is not a finite number, fails closed with one
+ * `malformed` refusal for each, the part in `group` and `factor` and the value in `actual`. A failure that names no refusal and no fault is
  * `silent`. Any other answer returns as its copy.
  *
  * @param answer - What the engine answered
@@ -488,6 +553,7 @@ export function settleResult(
 	const held: ReadonlyArray<Pick<ReasonRefusal, 'actual' | 'group' | 'factor'>> = [
 		...(named ? [{}] : []),
 		...findUnansweredParts(definition, result),
+		...findRepeatedParts(result),
 		...(isFiniteNumber(value) ? [] : [{ actual: value }]),
 	]
 	if (held.length === 0) return result

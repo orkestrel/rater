@@ -27,8 +27,8 @@ const ADVERSARIAL_INPUTS: readonly unknown[] = [
 	Number.NaN,
 	[],
 	[1, 2, 3],
-	Object.create(null),
 	{ id: 'a' },
+	...createHostileValues(),
 ]
 
 describe('validators — isWorksheetStage', () => {
