@@ -19,7 +19,13 @@ import type {
 	WorksheetStage,
 } from './types.js'
 import { attempt, isFiniteNumber, isSuccess } from '@orkestrel/contract'
-import { isQuantitativeResult, projectCheck, projectRefusal, projectValue } from '@orkestrel/reason'
+import {
+	findDuplicates,
+	isQuantitativeResult,
+	projectCheck,
+	projectRefusal,
+	projectValue,
+} from '@orkestrel/reason'
 
 /**
  * Builds a fresh {@link LineDefinition} from a line id, a display name, and the
@@ -412,23 +418,6 @@ export function findUnansweredParts(
 }
 
 /**
- * Finds each id a list holds more than once.
- *
- * @param ids - The ids, in order
- * @returns Each repeated id once, in the order its second occurrence appears
- *
- * @example
- * ```ts
- * import { findRepeatedIds } from '@orkestrel/rater'
- *
- * findRepeatedIds(['a', 'b', 'a', 'a', 'c', 'b']) // ['a', 'b']
- * ```
- */
-export function findRepeatedIds(ids: readonly string[]): readonly string[] {
-	return [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))]
-}
-
-/**
  * Finds each group id a result lists more than once, and each factor id one of its groups lists
  * more than once.
  *
@@ -462,13 +451,14 @@ export function findRepeatedIds(ids: readonly string[]): readonly string[] {
 export function findRepeatedParts(
 	result: QuantitativeResult,
 ): ReadonlyArray<Pick<ReasonRefusal, 'group' | 'factor'>> {
-	const groups = findRepeatedIds(result.groups.map((group) => group.id)).map(
+	const groups = findDuplicates(result.groups).map(
 		(group): Pick<ReasonRefusal, 'group' | 'factor'> => ({ group }),
 	)
 	const factors = result.groups.flatMap((group) =>
-		findRepeatedIds(group.factors.map((factor) => factor.id)).map(
-			(factor): Pick<ReasonRefusal, 'group' | 'factor'> => ({ group: group.id, factor }),
-		),
+		findDuplicates(group.factors).map((factor): Pick<ReasonRefusal, 'group' | 'factor'> => ({
+			group: group.id,
+			factor,
+		})),
 	)
 	return [...groups, ...factors].filter(
 		(part, index, all) =>

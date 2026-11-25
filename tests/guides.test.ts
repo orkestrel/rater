@@ -56,7 +56,6 @@ await new GuideCommand({
 		buildWorksheetSteps,
 		copyResult,
 		createRater,
-		findRepeatedIds,
 		findRepeatedLines,
 		findRepeatedParts,
 		findUnansweredParts,
@@ -357,7 +356,6 @@ await new GuideCommand({
 			expect(findUnansweredParts(definition, { ...result, groups: [] })).toEqual([
 				{ group: 'drivers' },
 			])
-			expect(findRepeatedIds(['risk', 'risk'])).toEqual(['risk'])
 			expect(
 				findRepeatedParts({ ...result, groups: [...result.groups, ...result.groups] }),
 			).toEqual([{ group: 'drivers' }])

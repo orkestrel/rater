@@ -18,7 +18,6 @@ import {
 	buildWorksheetStep,
 	buildWorksheetSteps,
 	copyResult,
-	findRepeatedIds,
 	findRepeatedLines,
 	findRepeatedParts,
 	findUnansweredParts,
@@ -390,16 +389,6 @@ describe('helpers — repeated ids in an answer', () => {
 	const factor = { id: 'value', applied: true, value: 17, fallback: false }
 	const group = { id: 'group', applied: true, value: 17, factors: [factor] }
 	const contradicting = { ...group, applied: false, value: 999 }
-
-	it.each<[string, readonly string[], readonly string[]]>([
-		['none', [], []],
-		['distinct ids', ['a', 'b'], []],
-		['one id twice', ['a', 'b', 'a'], ['a']],
-		['one id three times', ['a', 'a', 'a'], ['a']],
-		['two ids in the order they repeat', ['a', 'b', 'b', 'a'], ['b', 'a']],
-	])('finds the ids of %s once each', (_name, ids, repeated) => {
-		expect(findRepeatedIds(ids)).toEqual(repeated)
-	})
 
 	it.each([
 		['a contradicting repeat', [group, contradicting]],
