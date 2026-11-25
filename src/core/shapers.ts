@@ -64,7 +64,7 @@ export const worksheetGroupShape: ContractShape = objectShape({
 	name: optionalShape(stringShape()),
 	description: optionalShape(stringShape()),
 	applied: booleanShape(),
-	value: nullableShape(numberShape()),
+	value: optionalShape(nullableShape(numberShape())),
 	factors: arrayShape(worksheetFactorShape),
 })
 

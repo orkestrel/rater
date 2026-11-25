@@ -26,14 +26,13 @@ import {
 	createSubjectDoor,
 	filterUniqueFaults,
 	filterUniqueFields,
-	isQuantitativeResult,
 	isReasonError,
 	nestRefusals,
 	scanShape,
 	scanShapeReads,
 } from '@orkestrel/reason'
 import { RaterError } from './errors.js'
-import { buildLineResult, buildMalformedResult, settleResult, sumAmounts } from './helpers.js'
+import { buildLineResult, findRepeatedLines, settleResult, sumAmounts } from './helpers.js'
 import { isLineDefinition, isRatingDefinition } from './validators.js'
 
 /**
@@ -108,7 +107,8 @@ export class Rater implements RaterInterface {
 			return refused
 		}
 		const results = lines.map((line) => this.#rateLine(line, admitted))
-		const rated = results.every((entry) => entry.worksheet.success)
+		const repeated = findRepeatedLines(lines)
+		const rated = results.every((entry) => entry.worksheet.success) && repeated.length === 0
 		// No handler totals a line that refused, because the total would read as an answer.
 		const summed = rated ? (this.#total ?? sumAmounts)(results) : undefined
 		// A total past what a number holds is no answer either, and the sum alone can overflow.
@@ -122,6 +122,7 @@ export class Rater implements RaterInterface {
 			: []
 		const refusals = [
 			...results.flatMap((entry) => nestRefusals(entry.worksheet.refusals, entry.id)),
+			...repeated,
 			...unfinite,
 		]
 		const repairs = filterUniqueFaults([
@@ -193,8 +194,7 @@ export class Rater implements RaterInterface {
 	// an injected engine can answer anything, null included, so this is total. An engine that
 	// contradicts itself refuses, because `success` is the verdict and it has to be earned.
 	#reasonQuantitative(subject: Subject, definition: QuantitativeDefinition): QuantitativeResult {
-		const result: unknown = this.#reason(subject, definition)
-		return isQuantitativeResult(result) ? settleResult(result) : buildMalformedResult()
+		return settleResult(this.#reason(subject, definition), definition)
 	}
 
 	// An invalid line definition is an authoring error, so it reaches the caller as one.

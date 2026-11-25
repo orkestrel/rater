@@ -284,6 +284,49 @@ export function createQuantitativeResult(
 	}
 }
 
+/** Builds a successful result that answers the group and the factor `createStaticRate` defines, with `overrides` merged over it. */
+export function createAnsweredResult(overrides?: Partial<QuantitativeResult>): QuantitativeResult {
+	return createQuantitativeResult({
+		success: true,
+		value: 17,
+		count: 1,
+		groups: [
+			{
+				id: 'group',
+				applied: true,
+				value: 17,
+				factors: [{ id: 'value', applied: true, value: 17, fallback: false }],
+			},
+		],
+		...overrides,
+	})
+}
+
+/** Reports whether a result or a worksheet names a refusal or a fault, which is what makes it a failure. */
+export function hasNamedCause(held: {
+	readonly refusals: readonly unknown[]
+	readonly faults: readonly unknown[]
+}): boolean {
+	return held.refusals.length > 0 || held.faults.length > 0
+}
+
+/** Wraps a result in a proxy whose `member` reads each of `values` in turn, so no two reads need agree. */
+export function createLyingResult(
+	result: QuantitativeResult,
+	member: keyof QuantitativeResult,
+	values: readonly unknown[],
+): QuantitativeResult {
+	const sequence = Array.from(
+		{ length: 256 },
+		(_unused, index) => values[index % values.length],
+	).values()
+	return new Proxy(result, {
+		get(target, key): unknown {
+			return key === member ? sequence.next().value : Reflect.get(target, key)
+		},
+	})
+}
+
 /**
  * Builds a minimal `LineResult` carrying only `amount` — for `sumAmounts` edge cases. Its
  * worksheet mirrors the real rating path: `worksheet.success` is `true` exactly when
@@ -423,8 +466,8 @@ export interface RaterCause {
 /** Maps every refusal cause to the package that emits it, so a cause no fixture reaches is named. */
 export const RATER_CAUSES: Readonly<Record<ReasonRefusalCause, RaterCause>> = Object.freeze({
 	definition: {
-		emitter: 'reason: a definition the engine validates is refused before it runs',
-		reached: false,
+		emitter: 'rater: a line whose id an earlier line holds, and reason: a part it cannot run',
+		reached: true,
 	},
 	required: { emitter: 'reason: the quantitative reasoner', reached: true },
 	source: { emitter: 'reason: the quantitative reasoner', reached: true },
@@ -607,18 +650,13 @@ export function runRaterFixtures(): readonly RaterRun[] {
 		repairs: [],
 		defaulted: [],
 	})
-	const contradicting = createStubEngine({
-		reasoning: 'quantitative',
-		value: 5,
-		groups: [],
-		count: 0,
-		success: true,
-		trace: [],
-		refusals: [{ cause: 'required' }],
-		faults: [],
-		repairs: [],
-		defaulted: [],
-	})
+	const contradicting = createStubEngine(
+		createAnsweredResult({ refusals: [{ cause: 'required' }] }),
+	)
+	const lying = createStubEngine(
+		createLyingResult(createAnsweredResult(), 'refusals', [[], [{ cause: 'silent' }]]),
+	)
+	const omitting = createStubEngine(createAnsweredResult({ groups: [] }))
 	const wrong = invokeUnchecked<ReturnType<typeof createStubEngine>>(undefined, createStubEngine, [
 		{ reasoning: 'logical' },
 	])
@@ -646,6 +684,9 @@ export function runRaterFixtures(): readonly RaterRun[] {
 			{ id: 'subject-1' },
 			{ engine: contradicting },
 		),
+		runRating('lying', [createLine('answered', 5)], { id: 'subject-1' }, { engine: lying }),
+		runRating('omitting', [createLine('answered', 5)], { id: 'subject-1' }, { engine: omitting }),
+		runRating('repeated', [createLine('twin', 1), createLine('twin', 2)], { id: 'subject-1' }),
 		runRating('silent', [createLine('answered', 5)], { id: 'subject-1' }, { engine: silent }),
 		runRating('faults', [reading], { id: 'subject-1' }),
 		runRating('door', [reading], { points: 'seven' }, { shape: door }),

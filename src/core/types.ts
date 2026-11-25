@@ -70,13 +70,19 @@ export interface WorksheetFactor {
 	readonly checks: readonly CheckResult[]
 }
 
-/** Represents a resolved quantitative group, joined to its authored metadata. */
+/**
+ * Represents a resolved quantitative group, joined to its authored metadata.
+ *
+ * @remarks
+ * `value` is absent for a group the result holds no answer for: a disabled group, or one a
+ * failed run never reached.
+ */
 export interface WorksheetGroup {
 	readonly id: string
 	readonly name?: string
 	readonly description?: string
 	readonly applied: boolean
-	readonly value: number
+	readonly value?: number
 	readonly factors: readonly WorksheetFactor[]
 }
 

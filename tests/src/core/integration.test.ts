@@ -69,6 +69,25 @@ describe('rater — every string of a result is owned', () => {
 		expect(listCauses(selectRun(runs, 'silent').result)).toEqual(['silent', 'silent'])
 	})
 
+	it('fails closed on an engine whose answer changes between reads', () => {
+		const { result } = selectRun(runs, 'lying')
+		const [line] = result.lines
+		expect(line?.worksheet.success).toBe(result.success)
+		expect(result.total !== undefined).toBe(result.success)
+		expect(line?.amount !== undefined).toBe(result.success)
+	})
+
+	it('names each group an engine omits, and each line id an earlier line holds', () => {
+		expect(selectRun(runs, 'omitting').result.refusals).toEqual([
+			{ cause: 'malformed', path: ['answered'], group: 'group' },
+		])
+		const repeated = selectRun(runs, 'repeated').result
+		expect(repeated.refusals).toEqual([{ cause: 'definition', path: ['twin'], index: 1 }])
+		expect(repeated.lines.map((line) => line.id)).toEqual(['twin', 'twin'])
+		expect(repeated.success).toBe(false)
+		expect(repeated.total).toBeUndefined()
+	})
+
 	it('exports no name that opens with render or interpolate', () => {
 		const named = Object.keys(core).filter((name) => /^(render|interpolate)/.test(name))
 		expect(named).toEqual([])

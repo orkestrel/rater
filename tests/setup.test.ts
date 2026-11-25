@@ -13,6 +13,9 @@ import { describe, expect, it } from 'vitest'
 import {
 	buildRaterContractCases,
 	collectStrings,
+	createAnsweredResult,
+	createLyingResult,
+	hasNamedCause,
 	createCheckFailureLine,
 	createEngine,
 	createLargeLine,
@@ -260,6 +263,36 @@ describe('setup — result stubs', () => {
 			success: true,
 			value: 1,
 		})
+	})
+})
+
+describe('setup — answers that lie', () => {
+	it('builds a successful answer that covers the group and the factor of a static rate', () => {
+		const answer = createAnsweredResult()
+		expect([answer.success, answer.value, answer.groups[0]?.factors[0]?.id]).toEqual([
+			true,
+			17,
+			'value',
+		])
+		expect(createAnsweredResult({ groups: [] }).groups).toEqual([])
+	})
+
+	it('reads each value the proxy holds in turn, and every other member as it is', () => {
+		const lying = createLyingResult(createAnsweredResult(), 'success', [true, false, 'third'])
+		expect([lying.success, lying.success, lying.success, lying.success]).toEqual([
+			true,
+			false,
+			'third',
+			true,
+		])
+		expect(lying.value).toBe(17)
+		expect(lying.reasoning).toBe('quantitative')
+	})
+
+	it('names a result or a worksheet that holds a refusal or a fault', () => {
+		expect(hasNamedCause({ refusals: [], faults: [] })).toBe(false)
+		expect(hasNamedCause({ refusals: [{}], faults: [] })).toBe(true)
+		expect(hasNamedCause({ refusals: [], faults: [{}] })).toBe(true)
 	})
 })
 

@@ -308,7 +308,10 @@ describe('validators — isWorksheetGroup', () => {
 
 	it('accepts absent and undefined optional members', () => {
 		expect(isWorksheetGroup(group)).toBe(true)
-		expect(isWorksheetGroup({ ...group, name: undefined, description: undefined })).toBe(true)
+		expect(
+			isWorksheetGroup({ ...group, name: undefined, description: undefined, value: undefined }),
+		).toBe(true)
+		expect(isWorksheetGroup({ id: 'charges', applied: false, factors: [] })).toBe(true)
 	})
 
 	it('rejects every wrong typed member', () => {

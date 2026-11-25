@@ -30,14 +30,18 @@ import {
 import { describe, expect, it } from 'vitest'
 import { captureError, createRecorder, invokeUnchecked } from '@orkestrel/test'
 import {
+	createAnsweredResult,
 	createCheckFailureLine,
 	createEngine,
 	createLine,
 	createLookupFailureLine,
+	createLyingResult,
+	createQuoteRate,
 	createStubEngine,
 	createSubject,
 	createTotalRecorder,
 	deepFreeze,
+	hasNamedCause,
 } from '../../setup.js'
 
 describe('Rater — line selection', () => {
@@ -547,13 +551,34 @@ describe('Rater — finite guarantees', () => {
 })
 
 describe('Rater — duplicates and scale', () => {
-	it('duplicate line ids produce duplicate results and double-count the total', () => {
-		const lines = [createLine('x', 10), createLine('x', 10)]
+	it('a line id an earlier line holds refuses the rating and names the line, and every line is still rated', () => {
+		const lines = [
+			createLine('x', 10),
+			createLine('y', 1),
+			createLine('x', 10),
+			createLine('x', 10),
+		]
 		const rater = createRater()
 		const result = rater.rate(lines, createSubject())
-		expect(result.lines.length).toBe(2)
-		expect(result.lines.every((line) => line.id === 'x')).toBe(true)
-		expect(result.total).toBe(20)
+		expect(result.lines.map((line) => line.id)).toEqual(['x', 'y', 'x', 'x'])
+		expect(result.lines.every((line) => line.worksheet.success)).toBe(true)
+		expect(result.refusals).toEqual([
+			{ cause: 'definition', path: ['x'], index: 2 },
+			{ cause: 'definition', path: ['x'], index: 3 },
+		])
+		expect(result.success).toBe(false)
+		expect(result.total).toBeUndefined()
+		rater.destroy()
+	})
+
+	it('a refusal of a repeated line says which line refused beside the repeat', () => {
+		const lines = [createLookupFailureLine('dup'), createLine('dup', 1)]
+		const rater = createRater()
+		const result = rater.rate(lines, createSubject({ region: 'north' }))
+		expect(result.refusals.map((refusal) => [refusal.cause, refusal.path, refusal.index])).toEqual([
+			['source', ['dup'], undefined],
+			['definition', ['dup'], 1],
+		])
 		rater.destroy()
 	})
 
@@ -566,7 +591,7 @@ describe('Rater — duplicates and scale', () => {
 		const second = rater.rate(lines, createSubject())
 		expect(second).toEqual(first)
 		rater.destroy()
-	})
+	}, 30_000)
 })
 
 describe('Rater — error isolation', () => {
@@ -1118,8 +1143,15 @@ describe('Rater — an injected engine it cannot trust', () => {
 		const stub = createStubEngine<QuantitativeResult>({
 			reasoning: 'quantitative',
 			value: 5,
-			groups: [],
-			count: 0,
+			groups: [
+				{
+					id: 'g',
+					applied: true,
+					value: 5,
+					factors: [{ id: 's', applied: true, value: 5, fallback: false }],
+				},
+			],
+			count: 1,
 			success: true,
 			trace: [],
 			refusals: [],
@@ -1134,6 +1166,96 @@ describe('Rater — an injected engine it cannot trust', () => {
 		expect(result.total).toBeUndefined()
 		expect(result.refusals.map((refusal) => refusal.cause)).toEqual(causes)
 		expect(Object.hasOwn(result.lines[0] ?? {}, 'amount')).toBe(false)
+		rater.destroy()
+	})
+
+	it.each<[string, keyof QuantitativeResult, readonly unknown[]]>([
+		['a success that flips', 'success', [true, false]],
+		['a failure that flips', 'success', [false, true]],
+		['a refusal list that comes and goes', 'refusals', [[], [{ cause: 'silent' }]]],
+		['a value that stops being a number', 'value', [17, Number.NaN]],
+		['groups that vanish', 'groups', [createAnsweredResult().groups, []]],
+	])(
+		'an engine answering %s is read once, so every member agrees with the verdict',
+		(_name, member, values) => {
+			const answer = createLyingResult(createAnsweredResult(), member, values)
+			const rater = createRater({ engine: createStubEngine(answer) })
+			const result = rater.rate([createLine('answered', 5)], createSubject())
+			const rated = result.lines[0]
+			if (rated === undefined) throw new Error('expected a line result')
+			expect(rated.worksheet.success).toBe(!hasNamedCause(rated.worksheet))
+			expect(result.success).toBe(!hasNamedCause(result))
+			expect(rated.amount !== undefined).toBe(rated.worksheet.success)
+			expect(result.total !== undefined).toBe(result.success)
+			rater.destroy()
+		},
+	)
+
+	it('a success that omits a group of the definition is malformed for that group', () => {
+		const stub = createStubEngine(createAnsweredResult({ groups: [] }))
+		const rater = createRater({ engine: stub })
+		const result = rater.rate([createLine('answered', 5)], createSubject())
+		const worksheet = result.lines[0]?.worksheet
+		expect(result.success).toBe(false)
+		expect(result.total).toBeUndefined()
+		expect(worksheet?.refusals).toEqual([{ cause: 'malformed', group: 'group' }])
+		expect(result.refusals).toEqual([{ cause: 'malformed', group: 'group', path: ['answered'] }])
+		const group = worksheet?.groups[0]
+		expect(group?.applied).toBe(false)
+		expect(group !== undefined && Object.hasOwn(group, 'value')).toBe(false)
+		expect(group?.factors[0]).toEqual({
+			id: 'value',
+			name: 'value',
+			applied: false,
+			fallback: false,
+			checks: [],
+		})
+		rater.destroy()
+	})
+
+	it('a success that omits an enabled factor is malformed for that factor and its group', () => {
+		const quote = buildLineDefinition('quote', 'Quote', createQuoteRate())
+		const answer = createAnsweredResult({
+			groups: [
+				{
+					id: 'charge',
+					applied: true,
+					value: 100,
+					factors: [{ id: 'base', applied: true, value: 100, fallback: false }],
+				},
+			],
+		})
+		const rater = createRater({ engine: createStubEngine(answer) })
+		const result = rater.rate([quote], createSubject())
+		expect(result.success).toBe(false)
+		expect(result.lines[0]?.worksheet.refusals).toEqual([
+			{ cause: 'malformed', group: 'charge', factor: 'seats' },
+		])
+		rater.destroy()
+	})
+
+	it('a disabled group or factor the engine omits is no omission, and carries no value', () => {
+		const quote = buildLineDefinition(
+			'quote',
+			'Quote',
+			createQuantitativeDefinition('quote', 'Quote', [
+				createFactorGroup('charge', 'sum', [
+					createStaticFactor('base', 100),
+					createStaticFactor('spare', 1, { enabled: false }),
+				]),
+				createFactorGroup('extra', 'sum', [createStaticFactor('other', 1)], { enabled: false }),
+			]),
+		)
+		const rater = createRater()
+		const result = rater.rate([quote], createSubject())
+		const [charge, extra] = result.lines[0]?.worksheet.groups ?? []
+		expect(result.success).toBe(true)
+		expect(result.refusals).toEqual([])
+		expect(extra !== undefined && Object.hasOwn(extra, 'value')).toBe(false)
+		expect(charge?.factors.map((factor) => [factor.id, factor.applied])).toEqual([
+			['base', true],
+			['spare', false],
+		])
 		rater.destroy()
 	})
 

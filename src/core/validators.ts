@@ -158,7 +158,7 @@ export function isWorksheetFactor(value: unknown): value is WorksheetFactor {
  * Determines whether a value is an open {@link WorksheetGroup} result object.
  *
  * @remarks
- * `id`, the optional authored text, `applied`, a plain-number `value`, and each
+ * `id`, the optional authored text, `applied`, an optional plain-number `value`, and each
  * `WorksheetFactor` entry are checked. Unknown members, prototypes, and class
  * instances are admitted and left unchecked, because a borrowed result
  * implementation may add them. Arrays are refused. Optional members may be
@@ -184,7 +184,7 @@ export function isWorksheetGroup(value: unknown): value is WorksheetGroup {
 			value: isNumber,
 			factors: arrayOf(isWorksheetFactor),
 		},
-		['name', 'description'],
+		['name', 'description', 'value'],
 	)(value)
 }
 

@@ -54,7 +54,10 @@ await new GuideCommand({
 		buildWorksheetGroup,
 		buildWorksheetStep,
 		buildWorksheetSteps,
+		copyResult,
 		createRater,
+		findRepeatedLines,
+		findUnansweredParts,
 		isLineDefinition,
 		isRaterError,
 		isRatingDefinition,
@@ -345,7 +348,16 @@ await new GuideCommand({
 				name: 'Risk',
 				value: 25,
 			})
-			expect(settleResult(result)).toBe(result)
+			const line = buildLineDefinition('risk', 'Risk', definition)
+			expect(copyResult(result) === result).toBe(false)
+			expect(settleResult(result, definition).success).toBe(true)
+			expect(findUnansweredParts(definition, result)).toEqual([])
+			expect(findUnansweredParts(definition, { ...result, groups: [] })).toEqual([
+				{ group: 'drivers' },
+			])
+			expect(findRepeatedLines([line, line])).toEqual([
+				{ cause: 'definition', path: ['risk'], index: 1 },
+			])
 			expect(buildMalformedResult().refusals).toEqual([{ cause: 'malformed' }])
 			engine.destroy()
 		})

@@ -1,4 +1,5 @@
 import type { QuantitativeResult } from '@orkestrel/reason'
+import { types } from 'node:util'
 import {
 	createCheck,
 	createFactorGroup,
@@ -16,6 +17,9 @@ import {
 	buildWorksheetGroup,
 	buildWorksheetStep,
 	buildWorksheetSteps,
+	copyResult,
+	findRepeatedLines,
+	findUnansweredParts,
 	isLineDefinition,
 	isRatingDefinition,
 	settleResult,
@@ -24,13 +28,16 @@ import {
 import { describe, expect, it } from 'vitest'
 import {
 	EXTREME_NUMBERS,
+	createAnsweredResult,
 	createEngine,
 	createLine,
 	createLineResult,
 	createLookupFailureLine,
+	createLyingResult,
 	createQuantitativeResult,
 	createQuoteRate,
 	createSubject,
+	hasNamedCause,
 } from '../../setup.js'
 
 describe('helpers — worksheet joins', () => {
@@ -76,7 +83,7 @@ describe('helpers — worksheet joins', () => {
 		const group = createFactorGroup('empty', 'sum', [])
 		const joined = buildWorksheetGroup(group, [])
 		expect(joined.applied).toBe(false)
-		expect(joined.value).toBe(0)
+		expect(Object.hasOwn(joined, 'value')).toBe(false)
 		expect(joined.factors).toEqual([])
 	})
 
@@ -137,7 +144,7 @@ describe('helpers — buildWorksheetStep and buildWorksheetSteps', () => {
 		}
 		const steps = buildWorksheetSteps(definition, result, [group])
 		expect(steps.some((step) => step.stage === 'factor')).toBe(false)
-		expect(steps.map((step) => step.stage)).toEqual(['group', 'total'])
+		expect(steps.map((step) => step.stage)).toEqual(['total'])
 	})
 })
 
@@ -317,29 +324,134 @@ describe('sumAmounts — a line that refused', () => {
 
 describe('helpers — settleResult', () => {
 	const fault = { reason: 'missing', path: 'a', expected: 'number' } as const
+	const rate = createLine('answered', 5).rate
 
-	it('returns a result that is what it claims', () => {
-		const succeeded = createQuantitativeResult({ success: true })
+	it('returns an owned copy of a result that is what it claims', () => {
+		const succeeded = createAnsweredResult()
 		const failed = createQuantitativeResult({ refusals: [{ cause: 'required' }] })
 		const unread = createQuantitativeResult({ faults: [fault] })
-		expect(settleResult(succeeded)).toBe(succeeded)
-		expect(settleResult(failed)).toBe(failed)
-		expect(settleResult(unread)).toBe(unread)
+		for (const answer of [succeeded, failed, unread]) {
+			const settled = settleResult(answer, rate)
+			expect(settled).toEqual(answer)
+			expect(settled).not.toBe(answer)
+		}
 	})
 
 	it('says silent for a failure that names no refusal and no fault', () => {
-		expect(settleResult(createQuantitativeResult()).refusals).toEqual([{ cause: 'silent' }])
+		expect(settleResult(createQuantitativeResult(), rate).refusals).toEqual([{ cause: 'silent' }])
 	})
 
-	it.each<[string, Partial<QuantitativeResult>, readonly string[]]>([
-		['a refusal', { refusals: [{ cause: 'required' }] }, ['required', 'malformed']],
-		['a fault', { faults: [fault] }, ['malformed']],
-		['a value that is not a number', { value: Number.NaN }, ['malformed']],
-		['an infinite value', { value: Number.POSITIVE_INFINITY }, ['malformed']],
-	])('fails closed on a success beside %s', (_name, overrides, causes) => {
-		const settled = settleResult(createQuantitativeResult({ success: true, ...overrides }))
+	it.each<[string, Partial<QuantitativeResult>, ReadonlyArray<Record<string, unknown>>]>([
+		[
+			'a refusal',
+			{ refusals: [{ cause: 'required' }] },
+			[{ cause: 'required' }, { cause: 'malformed' }],
+		],
+		['a fault', { faults: [fault] }, [{ cause: 'malformed' }]],
+		[
+			'a value that is not a number',
+			{ value: Number.NaN },
+			[{ cause: 'malformed', actual: Number.NaN }],
+		],
+		[
+			'an infinite value',
+			{ value: Number.POSITIVE_INFINITY },
+			[{ cause: 'malformed', actual: Number.POSITIVE_INFINITY }],
+		],
+		['a group the answer omits', { groups: [] }, [{ cause: 'malformed', group: 'group' }]],
+	])('fails closed on a success beside %s', (_name, overrides, refusals) => {
+		const settled = settleResult(createAnsweredResult(overrides), rate)
 		expect(settled.success).toBe(false)
-		expect(settled.refusals.map((refusal) => refusal.cause)).toEqual(causes)
+		expect(settled.refusals).toEqual(refusals)
+	})
+
+	it.each<[string, unknown]>([
+		['null', null],
+		['a string', 'no'],
+		['an empty record', {}],
+		['a logical result', { ...createQuantitativeResult(), reasoning: 'logical' }],
+	])('fails an answer that is %s as malformed alone', (_name, answer) => {
+		expect(settleResult(answer, rate)).toEqual(buildMalformedResult())
+	})
+
+	it('reads each member of the answer once, whatever a proxy answers on a later read', () => {
+		const lying = createLyingResult(createAnsweredResult(), 'success', [true, false])
+		const settled = settleResult(lying, rate)
+		expect(settled.success).toBe(!hasNamedCause(settled))
+		expect(settled).not.toBe(lying)
+		expect(types.isProxy(settled)).toBe(false)
+	})
+})
+
+describe('helpers — copyResult', () => {
+	it('copies the groups, the factors, and the checks it reads, and shares none of them', () => {
+		const engine = createEngine()
+		const result = engine.reason(createSubject({ seats: 10 }), createQuoteRate())
+		if (result.reasoning !== 'quantitative') throw new Error('expected a quantitative result')
+		const copy = copyResult(result)
+		expect(copy).toEqual(result)
+		expect(copy.groups).not.toBe(result.groups)
+		expect(copy.groups[0]).not.toBe(result.groups[0])
+		expect(copy.groups[0]?.factors[1]).not.toBe(result.groups[0]?.factors[1])
+		expect(copy.groups[0]?.factors[1]?.checks).not.toBe(result.groups[0]?.factors[1]?.checks)
+		engine.destroy()
+	})
+})
+
+describe('helpers — findUnansweredParts', () => {
+	const rate = createQuoteRate()
+
+	it('finds an enabled group the answer omits, once, and none of its factors', () => {
+		expect(findUnansweredParts(rate, createQuantitativeResult({ groups: [] }))).toEqual([
+			{ group: 'charge' },
+		])
+	})
+
+	it('finds each enabled factor an answered group omits', () => {
+		const answer = createQuantitativeResult({
+			groups: [{ id: 'charge', applied: true, value: 1, factors: [] }],
+		})
+		expect(findUnansweredParts(rate, answer)).toEqual([
+			{ group: 'charge', factor: 'base' },
+			{ group: 'charge', factor: 'seats' },
+		])
+	})
+
+	it('finds nothing for a disabled group or factor, nor for a complete answer', () => {
+		const definition = createQuantitativeDefinition('d', 'D', [
+			createFactorGroup('a', 'sum', [
+				createStaticFactor('x', 1),
+				createStaticFactor('y', 1, { enabled: false }),
+			]),
+			createFactorGroup('b', 'sum', [createStaticFactor('z', 1)], { enabled: false }),
+		])
+		const answer = createQuantitativeResult({
+			groups: [
+				{
+					id: 'a',
+					applied: true,
+					value: 1,
+					factors: [{ id: 'x', applied: true, value: 1, fallback: false }],
+				},
+			],
+		})
+		expect(findUnansweredParts(definition, answer)).toEqual([])
+	})
+})
+
+describe('helpers — findRepeatedLines', () => {
+	it('finds each line whose id an earlier line holds, by its index', () => {
+		const lines = ['a', 'b', 'a', 'c', 'b', 'a'].map((id) => createLine(id, 1))
+		expect(findRepeatedLines(lines)).toEqual([
+			{ cause: 'definition', path: ['a'], index: 2 },
+			{ cause: 'definition', path: ['b'], index: 4 },
+			{ cause: 'definition', path: ['a'], index: 5 },
+		])
+	})
+
+	it('finds nothing in distinct lines or in none', () => {
+		expect(findRepeatedLines([])).toEqual([])
+		expect(findRepeatedLines([createLine('a', 1), createLine('b', 1)])).toEqual([])
 	})
 })
 

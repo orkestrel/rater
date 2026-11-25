@@ -5,6 +5,7 @@ import type {
 	GroupResult,
 	QuantitativeDefinition,
 	QuantitativeResult,
+	ReasonRefusal,
 } from '@orkestrel/reason'
 import type {
 	LineDefinition,
@@ -17,8 +18,8 @@ import type {
 	WorksheetGroup,
 	WorksheetStage,
 } from './types.js'
-import { isFiniteNumber } from '@orkestrel/contract'
-import { projectCheck, projectRefusal, projectValue } from '@orkestrel/reason'
+import { attempt, isFiniteNumber, isSuccess } from '@orkestrel/contract'
+import { isQuantitativeResult, projectCheck, projectRefusal, projectValue } from '@orkestrel/reason'
 
 /**
  * Builds a fresh {@link LineDefinition} from a line id, a display name, and the
@@ -137,7 +138,7 @@ export function buildWorksheetGroup(
 		name: definition.name,
 		...(definition.description === undefined ? {} : { description: definition.description }),
 		applied: result?.applied ?? false,
-		value: result?.value ?? 0,
+		...(result === undefined ? {} : { value: result.value }),
 		factors: definition.factors.map((factor) =>
 			buildWorksheetFactor(factor, result?.factors ?? []),
 		),
@@ -207,7 +208,9 @@ export function buildWorksheetSteps(
 				output.push(buildWorksheetStep('factor', factor.id, factor.name, factor.value))
 			}
 		}
-		output.push(buildWorksheetStep('group', group.id, group.name, group.value))
+		if (group.value !== undefined) {
+			output.push(buildWorksheetStep('group', group.id, group.name, group.value))
+		}
 	}
 	output.push(buildWorksheetStep('total', definition.id, definition.name, result.value))
 	return output
@@ -284,42 +287,212 @@ export function buildLineResult(
 }
 
 /**
- * Holds an engine's quantitative answer to what its own members support.
+ * Copies a quantitative result into plain objects and arrays this package owns, reading each
+ * member of it once.
  *
  * @remarks
- * A success beside a refusal, a fault, or a value that is not a finite number contradicts the
- * answer's contract, so it fails closed with a `malformed` refusal added. A failure that names
- * no refusal and no fault is `silent`. Any other answer returns as it came.
+ * The copy reaches the result's groups, their factors, and each factor's checks. A check's own
+ * `check` and `actual`, and the entries of `refusals`, `faults`, and `repairs`, are carried as
+ * they were read.
  *
- * @param result - The engine's quantitative result
- * @returns The result itself, or a fresh result that failed with the refusal added
+ * @param result - The quantitative result to copy
+ * @returns A fresh result that holds each member as it read
  *
  * @example
  * ```ts
- * import { settleResult } from '@orkestrel/rater'
+ * import { copyResult } from '@orkestrel/rater'
  *
- * settleResult({
+ * const answer = {
  * 	reasoning: 'quantitative',
  * 	value: 5,
  * 	groups: [],
  * 	count: 0,
- * 	success: false,
+ * 	success: true,
  * 	trace: [],
  * 	refusals: [],
  * 	faults: [],
  * 	repairs: [],
  * 	defaulted: [],
- * }).refusals // [{ cause: 'silent' }]
+ * } as const
+ * copyResult(answer) === answer // false
  * ```
  */
-export function settleResult(result: QuantitativeResult): QuantitativeResult {
-	const named = result.refusals.length > 0 || result.faults.length > 0
-	if (result.success) {
-		if (!named && isFiniteNumber(result.value)) return result
-		return { ...result, success: false, refusals: [...result.refusals, { cause: 'malformed' }] }
+export function copyResult(result: QuantitativeResult): QuantitativeResult {
+	const { reasoning, value, groups, count, success, trace, refusals, faults, repairs, defaulted } =
+		result
+	return {
+		reasoning,
+		value,
+		groups: groups.map(({ id, applied, value: held, factors }) => ({
+			id,
+			applied,
+			value: held,
+			factors: factors.map(
+				({ id: key, applied: ran, value: scored, raw, actual, fallback, checks }) => ({
+					id: key,
+					applied: ran,
+					value: scored,
+					...(raw === undefined ? {} : { raw }),
+					...(actual === undefined ? {} : { actual }),
+					fallback,
+					...(checks === undefined
+						? {}
+						: {
+								checks: checks.map((read) => ({
+									check: read.check,
+									state: read.state,
+									actual: read.actual,
+								})),
+							}),
+				}),
+			),
+		})),
+		count,
+		success,
+		trace: [...trace],
+		refusals: [...refusals],
+		faults: [...faults],
+		repairs: [...repairs],
+		defaulted: [...defaulted],
 	}
-	if (named) return result
-	return { ...result, refusals: [{ cause: 'silent' }] }
+}
+
+/**
+ * Finds each enabled group of a definition that a result omits, and each enabled factor an
+ * answered group omits.
+ *
+ * @remarks
+ * An omitted group is named alone, because its factors have no group to answer in.
+ *
+ * @param definition - The authored quantitative definition
+ * @param result - The result the engine answered with
+ * @returns The `group`, and the `factor` where one is omitted, of each omission, in definition order
+ *
+ * @example
+ * ```ts
+ * import { createFactorGroup, createQuantitativeDefinition, createStaticFactor } from '@orkestrel/reason'
+ * import { findUnansweredParts } from '@orkestrel/rater'
+ *
+ * const definition = createQuantitativeDefinition('quote', 'Quote', [
+ * 	createFactorGroup('charge', 'sum', [createStaticFactor('base', 100)]),
+ * ])
+ * findUnansweredParts(definition, {
+ * 	reasoning: 'quantitative',
+ * 	value: 0,
+ * 	groups: [],
+ * 	count: 0,
+ * 	success: true,
+ * 	trace: [],
+ * 	refusals: [],
+ * 	faults: [],
+ * 	repairs: [],
+ * 	defaulted: [],
+ * }) // [{ group: 'charge' }]
+ * ```
+ */
+export function findUnansweredParts(
+	definition: QuantitativeDefinition,
+	result: QuantitativeResult,
+): ReadonlyArray<Pick<ReasonRefusal, 'group' | 'factor'>> {
+	const answered = new Map(
+		result.groups.map((group): [string, ReadonlySet<string>] => [
+			group.id,
+			new Set(group.factors.map((factor) => factor.id)),
+		]),
+	)
+	return definition.groups
+		.filter((group) => group.enabled !== false)
+		.flatMap((group): ReadonlyArray<Pick<ReasonRefusal, 'group' | 'factor'>> => {
+			const held = answered.get(group.id)
+			if (held === undefined) return [{ group: group.id }]
+			return group.factors
+				.filter((factor) => factor.enabled !== false && !held.has(factor.id))
+				.map((factor) => ({ group: group.id, factor: factor.id }))
+		})
+}
+
+/**
+ * Finds each line whose id an earlier line of the list holds.
+ *
+ * @param lines - The lines of one rating, in order
+ * @returns One `definition` refusal for each such line, its `path` the id and its `index` the line's place
+ *
+ * @example
+ * ```ts
+ * import { createQuantitativeDefinition } from '@orkestrel/reason'
+ * import { buildLineDefinition, findRepeatedLines } from '@orkestrel/rater'
+ *
+ * const rate = createQuantitativeDefinition('base', 'Base', [])
+ * const line = buildLineDefinition('base', 'Base', rate)
+ * findRepeatedLines([line, line]) // [{ cause: 'definition', path: ['base'], index: 1 }]
+ * ```
+ */
+export function findRepeatedLines(lines: readonly LineDefinition[]): readonly ReasonRefusal[] {
+	const earliest = new Map(
+		lines.map((line, index): [string, number] => [line.id, index]).toReversed(),
+	)
+	return lines.flatMap((line, index): readonly ReasonRefusal[] =>
+		earliest.get(line.id) === index ? [] : [{ cause: 'definition', path: [line.id], index }],
+	)
+}
+
+/**
+ * Holds an engine's answer to what its own members and the definition support.
+ *
+ * @remarks
+ * The answer is read once, through {@link copyResult}, and every verdict follows from that copy.
+ * An answer that is no quantitative result is `malformed` alone. A success beside a refusal or a
+ * fault, beside each enabled group or factor the answer omits, and beside a value that is not a
+ * finite number, fails closed with one `malformed` refusal for each, the omitted part in `group`
+ * and `factor` and the value in `actual`. A failure that names no refusal and no fault is
+ * `silent`. Any other answer returns as its copy.
+ *
+ * @param answer - What the engine answered
+ * @param definition - The authored quantitative definition the engine ran
+ * @returns A fresh result the package owns
+ *
+ * @example
+ * ```ts
+ * import { createQuantitativeDefinition } from '@orkestrel/reason'
+ * import { settleResult } from '@orkestrel/rater'
+ *
+ * settleResult(
+ * 	{
+ * 		reasoning: 'quantitative',
+ * 		value: 5,
+ * 		groups: [],
+ * 		count: 0,
+ * 		success: false,
+ * 		trace: [],
+ * 		refusals: [],
+ * 		faults: [],
+ * 		repairs: [],
+ * 		defaulted: [],
+ * 	},
+ * 	createQuantitativeDefinition('base', 'Base', []),
+ * ).refusals // [{ cause: 'silent' }]
+ * ```
+ */
+export function settleResult(
+	answer: unknown,
+	definition: QuantitativeDefinition,
+): QuantitativeResult {
+	const copied = isQuantitativeResult(answer) ? attempt(() => copyResult(answer)) : undefined
+	if (copied === undefined || !isSuccess(copied) || !isQuantitativeResult(copied.value)) {
+		return buildMalformedResult()
+	}
+	const result = copied.value
+	const { success, value, refusals, faults } = result
+	const named = refusals.length > 0 || faults.length > 0
+	if (!success) return named ? result : { ...result, refusals: [{ cause: 'silent' }] }
+	const held: ReadonlyArray<Pick<ReasonRefusal, 'actual' | 'group' | 'factor'>> = [
+		...(named ? [{}] : []),
+		...findUnansweredParts(definition, result),
+		...(isFiniteNumber(value) ? [] : [{ actual: value }]),
+	]
+	if (held.length === 0) return result
+	const contradictions = held.map((part): ReasonRefusal => ({ cause: 'malformed', ...part }))
+	return { ...result, success: false, refusals: [...refusals, ...contradictions] }
 }
 
 /**
