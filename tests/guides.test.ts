@@ -48,10 +48,11 @@ await new GuideCommand({
 	} = await import('@orkestrel/guide')
 	const { captureError, requireValue } = await import('@orkestrel/test')
 	const {
-		buildEvidence,
 		buildLineDefinition,
+		buildMalformedResult,
 		buildRatingDefinition,
 		buildWorksheetGroup,
+		buildWorksheetStep,
 		buildWorksheetSteps,
 		createRater,
 		isLineDefinition,
@@ -59,12 +60,14 @@ await new GuideCommand({
 		isRatingDefinition,
 		isWorksheetStage,
 		RaterError,
+		settleResult,
 		sumAmounts,
 	} = await import('@src/core')
 	const {
 		createCheck,
 		createFactorGroup,
 		createFieldFactor,
+		createLookupFactor,
 		createQuantitativeDefinition,
 		createQuantitativeReasoner,
 		createReason,
@@ -290,23 +293,27 @@ await new GuideCommand({
 			})
 		})
 
-		it('renders the evidence fence check into the row and label its comments claim', () => {
-			const evaluated = createCheck('age', 'above', 18)
-			expect(buildEvidence(evaluated, 25, 'met')).toEqual({
-				field: 'age',
-				comparison: 'above',
-				expected: 18,
-				actual: 25,
-				state: 'met',
-			})
-			expect(buildEvidence(evaluated, 25, 'met', { age: 'Age' })).toEqual({
-				field: 'age',
-				label: 'Age',
-				comparison: 'above',
-				expected: 18,
-				actual: 25,
-				state: 'met',
-			})
+		it('reads the factor fence checks, raw value, source value, and fallback its comments claim', () => {
+			const rater = createRater()
+			const line = buildLineDefinition(
+				'risk',
+				'Risk',
+				createQuantitativeDefinition('risk', 'Risk', [
+					createFactorGroup('drivers', 'sum', [
+						createStaticFactor('flag', 10, { checks: [createCheck('age', 'above', 18)] }),
+						createLookupFactor('region', 'region', { east: 1 }, { fallback: 7 }),
+					]),
+				]),
+			)
+			const [flag, region] =
+				rater.rate([line], { age: 25, region: 'north' }).lines[0]?.worksheet.groups[0]?.factors ??
+				[]
+			expect(flag?.checks[0]?.state).toBe('met')
+			expect(flag?.checks[0]?.actual).toBe(25)
+			expect(region?.raw).toBe(7)
+			expect(region?.actual).toBe('north')
+			expect(region?.fallback).toBe(true)
+			rater.destroy()
 		})
 
 		it('orders the worksheet fence steps as factors, groups, then the total', () => {
@@ -322,6 +329,24 @@ await new GuideCommand({
 				definition.groups.map((entry) => buildWorksheetGroup(entry, result.groups)),
 			)
 			expect(steps.map((step) => step.stage)).toEqual(['factor', 'group', 'total'])
+			engine.destroy()
+		})
+
+		it('builds the worksheet fence total step, settles its result, and fails a malformed answer closed', () => {
+			const definition = createQuantitativeDefinition('risk', 'Risk', [
+				createFactorGroup('drivers', 'sum', [createFieldFactor('age', 'age')]),
+			])
+			const engine = createReason({ reasoners: [createQuantitativeReasoner()] })
+			const result = engine.reason({ age: 25 }, definition)
+			if (result.reasoning !== 'quantitative') throw new Error('expected a quantitative result')
+			expect(buildWorksheetStep('total', definition.id, definition.name, result.value)).toEqual({
+				stage: 'total',
+				id: 'risk',
+				name: 'Risk',
+				value: 25,
+			})
+			expect(settleResult(result)).toBe(result)
+			expect(buildMalformedResult().refusals).toEqual([{ cause: 'malformed' }])
 			engine.destroy()
 		})
 

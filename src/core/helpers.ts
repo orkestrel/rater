@@ -1,8 +1,5 @@
 import type { JSONValue } from '@orkestrel/contract'
 import type {
-	Check,
-	CheckResult,
-	CheckState,
 	Factor,
 	FactorResult,
 	GroupResult,
@@ -10,7 +7,6 @@ import type {
 	QuantitativeResult,
 } from '@orkestrel/reason'
 import type {
-	Evidence,
 	LineDefinition,
 	LineResult,
 	RatingDefinition,
@@ -21,7 +17,8 @@ import type {
 	WorksheetGroup,
 	WorksheetStage,
 } from './types.js'
-import { formatField, projectValue } from '@orkestrel/reason'
+import { isFiniteNumber } from '@orkestrel/contract'
+import { projectCheck, projectRefusal, projectValue } from '@orkestrel/reason'
 
 /**
  * Builds a fresh {@link LineDefinition} from a line id, a display name, and the
@@ -81,78 +78,11 @@ export function buildRatingDefinition(
 }
 
 /**
- * Builds an {@link Evidence} row from an evaluated {@link Check}.
- *
- * @param check - The authored check
- * @param actual - The resolved subject value
- * @param state - The check's state; absent when the check was not evaluated
- * @param labels - Optional field-to-label overrides, keyed by dot-joined field
- * @returns A fresh evidence row
- *
- * @example
- * ```ts
- * import { createCheck } from '@orkestrel/reason'
- * import { buildEvidence } from '@orkestrel/rater'
- *
- * const entry = createCheck('age', 'above', 18)
- * buildEvidence(entry, 25, 'met') // { field: 'age', comparison: 'above', expected: 18, actual: 25, state: 'met' }
- * ```
- */
-export function buildEvidence(
-	check: Check,
-	actual: unknown,
-	state: CheckState | undefined,
-	labels?: Readonly<Record<string, string>>,
-): Evidence {
-	const field = formatField(check.field)
-	// Only a label the caller gave, so a field named `constructor` never reads the prototype's.
-	const label = labels !== undefined && Object.hasOwn(labels, field) ? labels[field] : undefined
-	return {
-		field: check.field,
-		...(label === undefined ? {} : { label }),
-		comparison: check.operator,
-		expected: check.value,
-		actual,
-		...(state === undefined ? {} : { state }),
-	}
-}
-
-/**
- * Builds one evidence row per authored check of a quantitative factor, joined
- * to that check's evaluated result.
- *
- * @param checks - The factor's authored checks
- * @param results - The corresponding {@link CheckResult}s, in the same order
- * @param labels - Optional field-to-label overrides, keyed by dot-joined field
- * @returns A fresh list of evidence rows, one per authored check
- *
- * @example
- * ```ts
- * import { createCheck } from '@orkestrel/reason'
- * import { buildEvidenceRows } from '@orkestrel/rater'
- *
- * const checks = [createCheck('age', 'above', 18)]
- * buildEvidenceRows(checks, [{ field: 'age', state: 'met', actual: 25 }])
- * ```
- */
-export function buildEvidenceRows(
-	checks: readonly Check[] | undefined,
-	results: readonly CheckResult[] | undefined,
-	labels?: Readonly<Record<string, string>>,
-): readonly Evidence[] {
-	return (checks ?? []).map((check, index) => {
-		const result = results?.[index]
-		return buildEvidence(check, result?.actual, result?.state, labels)
-	})
-}
-
-/**
  * Joins one authored quantitative factor to its evaluated {@link FactorResult}.
  *
  * @param definition - The authored factor
  * @param results - The group's factor results
- * @param labels - Optional field-to-label overrides, keyed by dot-joined field
- * @returns A fresh worksheet factor
+ * @returns A fresh worksheet factor, its `checks` empty for a factor that never ran
  *
  * @example
  * ```ts
@@ -160,13 +90,12 @@ export function buildEvidenceRows(
  * import { buildWorksheetFactor } from '@orkestrel/rater'
  *
  * const factor = createFieldFactor('seats', 'seats')
- * buildWorksheetFactor(factor, [{ id: 'seats', applied: true, value: 10 }])
+ * buildWorksheetFactor(factor, [{ id: 'seats', applied: true, value: 10, fallback: false }])
  * ```
  */
 export function buildWorksheetFactor(
 	definition: Factor,
 	results: readonly FactorResult[],
-	labels?: Readonly<Record<string, string>>,
 ): WorksheetFactor {
 	const result = results.find((entry) => entry.id === definition.id)
 	return {
@@ -175,7 +104,10 @@ export function buildWorksheetFactor(
 		...(definition.description === undefined ? {} : { description: definition.description }),
 		applied: result?.applied ?? false,
 		...(result?.value === undefined ? {} : { value: result.value }),
-		evidence: buildEvidenceRows(definition.checks, result?.checks, labels),
+		...(result?.raw === undefined ? {} : { raw: result.raw }),
+		...(result?.actual === undefined ? {} : { actual: result.actual }),
+		fallback: result?.fallback ?? false,
+		checks: result?.checks ?? [],
 	}
 }
 
@@ -184,7 +116,6 @@ export function buildWorksheetFactor(
  *
  * @param definition - The authored group
  * @param results - The definition's group results
- * @param labels - Optional field-to-label overrides, keyed by dot-joined field
  * @returns A fresh worksheet group
  *
  * @example
@@ -199,7 +130,6 @@ export function buildWorksheetFactor(
 export function buildWorksheetGroup(
 	definition: QuantitativeDefinition['groups'][number],
 	results: readonly GroupResult[],
-	labels?: Readonly<Record<string, string>>,
 ): WorksheetGroup {
 	const result = results.find((entry) => entry.id === definition.id)
 	return {
@@ -209,7 +139,7 @@ export function buildWorksheetGroup(
 		applied: result?.applied ?? false,
 		value: result?.value ?? 0,
 		factors: definition.factors.map((factor) =>
-			buildWorksheetFactor(factor, result?.factors ?? [], labels),
+			buildWorksheetFactor(factor, result?.factors ?? []),
 		),
 	}
 }
@@ -221,15 +151,14 @@ export function buildWorksheetGroup(
  * @param id - The stage's authored id, when it has one
  * @param name - The stage's authored name, when it has one
  * @param value - The stage's resolved value
- * @param expression - A display-neutral expression string
  * @returns A fresh step
  *
  * @example
  * ```ts
  * import { buildWorksheetStep } from '@orkestrel/rater'
  *
- * buildWorksheetStep('total', 'quote', 'Quote', 110, 'sum = 110')
- * // { stage: 'total', id: 'quote', name: 'Quote', value: 110, expression: 'sum = 110' }
+ * buildWorksheetStep('total', 'quote', 'Quote', 110)
+ * // { stage: 'total', id: 'quote', name: 'Quote', value: 110 }
  * ```
  */
 export function buildWorksheetStep(
@@ -237,14 +166,12 @@ export function buildWorksheetStep(
 	id: string | undefined,
 	name: string | undefined,
 	value: number,
-	expression: string,
 ): Step {
 	return {
 		stage,
 		...(id === undefined ? {} : { id }),
 		...(name === undefined ? {} : { name }),
 		value,
-		expression,
 	}
 }
 
@@ -277,36 +204,12 @@ export function buildWorksheetSteps(
 	for (const group of groups) {
 		for (const factor of group.factors) {
 			if (factor.applied && factor.value !== undefined) {
-				output.push(
-					buildWorksheetStep(
-						'factor',
-						factor.id,
-						factor.name,
-						factor.value,
-						`${factor.id} = ${factor.value}`,
-					),
-				)
+				output.push(buildWorksheetStep('factor', factor.id, factor.name, factor.value))
 			}
 		}
-		output.push(
-			buildWorksheetStep(
-				'group',
-				group.id,
-				group.name,
-				group.value,
-				`${group.id} = ${group.value}`,
-			),
-		)
+		output.push(buildWorksheetStep('group', group.id, group.name, group.value))
 	}
-	output.push(
-		buildWorksheetStep(
-			'total',
-			definition.id,
-			definition.name,
-			result.value,
-			`${definition.aggregation} = ${result.value}`,
-		),
-	)
+	output.push(buildWorksheetStep('total', definition.id, definition.name, result.value))
 	return output
 }
 
@@ -316,7 +219,6 @@ export function buildWorksheetSteps(
  *
  * @param definition - The authored quantitative definition
  * @param result - The evaluated quantitative result
- * @param labels - Optional field-to-label overrides, keyed by dot-joined field
  * @returns A fresh worksheet
  *
  * @example
@@ -332,9 +234,8 @@ export function buildWorksheetSteps(
 export function buildWorksheet(
 	definition: QuantitativeDefinition,
 	result: QuantitativeResult,
-	labels?: Readonly<Record<string, string>>,
 ): Worksheet {
-	const groups = definition.groups.map((group) => buildWorksheetGroup(group, result.groups, labels))
+	const groups = definition.groups.map((group) => buildWorksheetGroup(group, result.groups))
 	return {
 		id: definition.id,
 		name: definition.name,
@@ -344,7 +245,7 @@ export function buildWorksheet(
 		groups,
 		steps: buildWorksheetSteps(definition, result, groups),
 		trace: result.trace,
-		errors: result.errors,
+		refusals: result.refusals,
 		success: result.success,
 		faults: result.faults,
 		repairs: result.repairs,
@@ -358,7 +259,6 @@ export function buildWorksheet(
  *
  * @param definition - The authored line definition
  * @param result - The evaluated quantitative result
- * @param labels - Optional field-to-label overrides, keyed by dot-joined field
  * @returns A fresh line result
  *
  * @example
@@ -374,13 +274,78 @@ export function buildWorksheet(
 export function buildLineResult(
 	definition: LineDefinition,
 	result: QuantitativeResult,
-	labels?: Readonly<Record<string, string>>,
 ): LineResult {
 	return {
 		id: definition.id,
 		name: definition.name,
 		...(result.success ? { amount: result.value } : {}),
-		worksheet: buildWorksheet(definition.rate, result, labels),
+		worksheet: buildWorksheet(definition.rate, result),
+	}
+}
+
+/**
+ * Holds an engine's quantitative answer to what its own members support.
+ *
+ * @remarks
+ * A success beside a refusal, a fault, or a value that is not a finite number contradicts the
+ * answer's contract, so it fails closed with a `malformed` refusal added. A failure that names
+ * no refusal and no fault is `silent`. Any other answer returns as it came.
+ *
+ * @param result - The engine's quantitative result
+ * @returns The result itself, or a fresh result that failed with the refusal added
+ *
+ * @example
+ * ```ts
+ * import { settleResult } from '@orkestrel/rater'
+ *
+ * settleResult({
+ * 	reasoning: 'quantitative',
+ * 	value: 5,
+ * 	groups: [],
+ * 	count: 0,
+ * 	success: false,
+ * 	trace: [],
+ * 	refusals: [],
+ * 	faults: [],
+ * 	repairs: [],
+ * 	defaulted: [],
+ * }).refusals // [{ cause: 'silent' }]
+ * ```
+ */
+export function settleResult(result: QuantitativeResult): QuantitativeResult {
+	const named = result.refusals.length > 0 || result.faults.length > 0
+	if (result.success) {
+		if (!named && isFiniteNumber(result.value)) return result
+		return { ...result, success: false, refusals: [...result.refusals, { cause: 'malformed' }] }
+	}
+	if (named) return result
+	return { ...result, refusals: [{ cause: 'silent' }] }
+}
+
+/**
+ * Builds the failed {@link QuantitativeResult} for an engine answer that is no quantitative result.
+ *
+ * @returns A fresh failed result carrying one `malformed` refusal
+ *
+ * @example
+ * ```ts
+ * import { buildMalformedResult } from '@orkestrel/rater'
+ *
+ * buildMalformedResult().refusals // [{ cause: 'malformed' }]
+ * ```
+ */
+export function buildMalformedResult(): QuantitativeResult {
+	return {
+		reasoning: 'quantitative',
+		value: 0,
+		groups: [],
+		count: 0,
+		success: false,
+		trace: [],
+		refusals: [{ cause: 'malformed' }],
+		faults: [],
+		repairs: [],
+		defaulted: [],
 	}
 }
 
@@ -414,8 +379,9 @@ export function sumAmounts(lines: readonly LineResult[]): number | undefined {
  * Projects a result to the JSON its contract reads.
  *
  * @remarks
- * An evidence row's `actual` holds whatever the subject held and a worksheet's numbers may be
- * `NaN`, so a result crosses a boundary as this projection, each `actual` on its own budget.
+ * A factor's `actual`, a check's `actual`, and a refusal's `actual` hold whatever the subject held
+ * and a worksheet's numbers may be `NaN`, so a result crosses a boundary as this projection, each
+ * `actual` on its own budget.
  *
  * @param result - The rating result
  * @returns Its JSON projection, which `ratingResultContract` admits
@@ -434,14 +400,17 @@ export function projectRatingResult(result: RatingResult): JSONValue | undefined
 		...line,
 		worksheet: {
 			...line.worksheet,
+			refusals: line.worksheet.refusals.map((refusal) => projectRefusal(refusal)),
 			groups: line.worksheet.groups.map((group) => ({
 				...group,
 				factors: group.factors.map((factor) => ({
 					...factor,
-					evidence: factor.evidence.map((row) => ({ ...row, actual: projectValue(row.actual) })),
+					actual: projectValue(factor.actual),
+					checks: factor.checks.map((check) => projectCheck(check)),
 				})),
 			})),
 		},
 	}))
-	return projectValue({ ...result, lines }, new Set(), { left: Number.POSITIVE_INFINITY })
+	const refusals = result.refusals.map((refusal) => projectRefusal(refusal))
+	return projectValue({ ...result, refusals, lines }, new Set(), { left: Number.POSITIVE_INFINITY })
 }

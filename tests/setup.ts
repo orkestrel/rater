@@ -4,19 +4,35 @@
 
 import type { EmitterInterface } from '@orkestrel/emitter'
 import type {
+	CheckResult,
 	Definition,
+	EvaluatorInterface,
 	QuantitativeDefinition,
+	QuantitativeResult,
 	ReasonEventMap,
 	ReasonerInterface,
 	ReasonInterface,
+	ReasonRefusalCause,
 	ReasonResult,
 	ReasonValidationResult,
 	Subject,
 } from '@orkestrel/reason'
-import type { LineDefinition, LineResult, TotalHandler, Worksheet } from '@src/core'
+import type {
+	LineDefinition,
+	LineResult,
+	RatingDefinition,
+	RatingResult,
+	TotalHandler,
+	Worksheet,
+} from '@src/core'
 import { createEmitter } from '@orkestrel/emitter'
-import { createContract, isArray, isRecord } from '@orkestrel/contract'
+import { createContract, isArray, isRecord, numberShape, objectShape } from '@orkestrel/contract'
 import {
+	AGGREGATIONS,
+	CHECK_STATES,
+	COMPARISONS,
+	REASON_REFUSAL_CAUSES,
+	checkResultShape,
 	createCheck,
 	createFactorGroup,
 	createFieldFactor,
@@ -26,16 +42,17 @@ import {
 	createQuantitativeReasoner,
 	createReason,
 	createStaticFactor,
+	isCheckResult,
 	projectValue,
 } from '@orkestrel/reason'
 import {
+	WORKSHEET_STAGES,
 	buildLineDefinition,
 	buildRatingDefinition,
 	createRater,
 	lineDefinitionShape,
 	ratingDefinitionContract,
 	ratingResultContract,
-	evidenceShape,
 	worksheetFactorShape,
 	worksheetGroupShape,
 	worksheetStepShape,
@@ -44,14 +61,13 @@ import {
 	isLineDefinition,
 	isRatingDefinition,
 	isRatingResult,
-	isEvidence,
 	isWorksheetFactor,
 	isWorksheetGroup,
 	isStep,
 	isWorksheet,
 	isLineResult,
 } from '@src/core'
-import { createRecorder } from '@orkestrel/test'
+import { createRecorder, invokeUnchecked, requireValue } from '@orkestrel/test'
 
 // ---------------------------------------------------------------------------
 // General primitives
@@ -240,8 +256,27 @@ export function createWorksheet(overrides?: Partial<Worksheet>): Worksheet {
 		groups: [],
 		steps: [],
 		trace: [],
-		errors: [],
+		refusals: [],
 		success: true,
+		faults: [],
+		repairs: [],
+		defaulted: [],
+		...overrides,
+	}
+}
+
+/** Builds a failed quantitative result that names nothing, with `overrides` merged over it. */
+export function createQuantitativeResult(
+	overrides?: Partial<QuantitativeResult>,
+): QuantitativeResult {
+	return {
+		reasoning: 'quantitative',
+		value: 5,
+		groups: [],
+		count: 0,
+		success: false,
+		trace: [],
+		refusals: [],
 		faults: [],
 		repairs: [],
 		defaulted: [],
@@ -336,10 +371,10 @@ export function buildRaterContractCases() {
 				project: projectValue,
 			},
 			{
-				name: 'evidence',
-				wire: createContract(evidenceShape),
-				guard: isEvidence,
-				positive: positive.lines[0]?.worksheet.groups[0]?.factors[0]?.evidence[0],
+				name: 'check',
+				wire: createContract(checkResultShape),
+				guard: isCheckResult,
+				positive: positive.lines[0]?.worksheet.groups[0]?.factors[0]?.checks[0],
 				project: projectValue,
 			},
 		].map((row) => ({
@@ -348,4 +383,273 @@ export function buildRaterContractCases() {
 			negative: { success: 'invalid', id: 42, state: 'invalid' },
 		})),
 	}
+}
+
+// ---------------------------------------------------------------------------
+// The ownership proof
+// ---------------------------------------------------------------------------
+
+/** Holds the message the failing evaluator throws, which a `thrown` refusal carries as its own. */
+export const EVALUATOR_FAILURE = 'The evaluator failed'
+
+/** Implements an {@link EvaluatorInterface} whose every call throws {@link EVALUATOR_FAILURE}. */
+export class FailingEvaluator implements EvaluatorInterface {
+	readonly id = 'failing'
+
+	evaluate(): CheckResult {
+		throw new Error(EVALUATOR_FAILURE)
+	}
+
+	batch(): readonly CheckResult[] {
+		throw new Error(EVALUATOR_FAILURE)
+	}
+}
+
+/** Holds one rating run beside what the ownership proof reads: the authored input, the subject, and the message its engine threw. */
+export interface RaterRun {
+	readonly name: string
+	readonly definition: RatingDefinition
+	readonly subject: Subject
+	readonly result: RatingResult
+	readonly thrown?: string
+}
+
+/** Names, for each refusal cause, the package that emits it and whether a fixture of this package reaches it. */
+export interface RaterCause {
+	readonly emitter: string
+	readonly reached: boolean
+}
+
+/** Maps every refusal cause to the package that emits it, so a cause no fixture reaches is named. */
+export const RATER_CAUSES: Readonly<Record<ReasonRefusalCause, RaterCause>> = Object.freeze({
+	definition: {
+		emitter: 'reason: a definition the engine validates is refused before it runs',
+		reached: false,
+	},
+	required: { emitter: 'reason: the quantitative reasoner', reached: true },
+	source: { emitter: 'reason: the quantitative reasoner', reached: true },
+	value: { emitter: 'reason: the quantitative reasoner, and rater for a total', reached: true },
+	operator: {
+		emitter: 'reason: a definition the engine validates is refused before it runs',
+		reached: false,
+	},
+	supplied: { emitter: 'reason: the logical reasoner', reached: false },
+	conflict: { emitter: 'reason: the logical reasoner', reached: false },
+	order: { emitter: 'reason: the logical reasoner', reached: false },
+	comparison: { emitter: 'reason: the logical reasoner', reached: false },
+	depth: { emitter: 'reason: the logical and deductive reasoners', reached: false },
+	unsolved: { emitter: 'reason: the symbolic reasoner', reached: false },
+	thrown: {
+		emitter: 'reason: the quantitative reasoner, for an evaluator that throws',
+		reached: true,
+	},
+	malformed: { emitter: 'rater: an engine answer that contradicts its contract', reached: true },
+	unread: { emitter: 'program: an authority that reads the run own projection', reached: false },
+	silent: { emitter: 'rater: an engine failure that names no cause', reached: true },
+})
+
+/** Lists the vocabularies a result string can come from beyond the definition and the subject. */
+export const RATER_VOCABULARY: ReadonlySet<string> = new Set([
+	...WORKSHEET_STAGES,
+	...AGGREGATIONS,
+	...CHECK_STATES,
+	...COMPARISONS,
+	...REASON_REFUSAL_CAUSES,
+])
+
+/** Collects the strings under a value, its keys too when asked, and none under a skipped key. */
+export function collectStrings(
+	value: unknown,
+	keys: boolean,
+	skip: ReadonlySet<string>,
+	seen: Set<unknown>,
+): readonly string[] {
+	if (typeof value === 'string') return [value]
+	if (seen.has(value) || (!isArray(value) && !isRecord(value))) return []
+	seen.add(value)
+	if (isArray(value)) return value.flatMap((entry) => collectStrings(entry, keys, skip, seen))
+	return Object.entries(value)
+		.filter(([key]) => !skip.has(key))
+		.flatMap(([key, entry]) => [...(keys ? [key] : []), ...collectStrings(entry, keys, skip, seen)])
+}
+
+/** Lists the strings of a result outside `trace` that no source of its run holds. */
+export function listUnowned(run: RaterRun): readonly string[] {
+	const { result } = run
+	const entries = [
+		result.faults,
+		result.repairs,
+		...result.lines.flatMap((line) => [line.worksheet.faults, line.worksheet.repairs]),
+	]
+	const owned = new Set([
+		...collectStrings(run.definition, true, new Set(), new Set()),
+		...collectStrings(run.subject, true, new Set(), new Set()),
+		...collectStrings(entries, true, new Set(), new Set()),
+		...RATER_VOCABULARY,
+		...(run.thrown === undefined ? [] : [run.thrown]),
+	])
+	return collectStrings(result, false, new Set(['trace']), new Set()).filter(
+		(text) => !owned.has(text),
+	)
+}
+
+/** Selects the run a fixture named, and throws when none holds the name. */
+export function selectRun(runs: readonly RaterRun[], name: string): RaterRun {
+	return requireValue(
+		runs.find((run) => run.name === name),
+		`Missing run: ${name}`,
+	)
+}
+
+/** Lists the cause of every refusal a result and its worksheets hold. */
+export function listCauses(result: RatingResult): readonly ReasonRefusalCause[] {
+	return [...result.refusals, ...result.lines.flatMap((line) => line.worksheet.refusals)].map(
+		(refusal) => refusal.cause,
+	)
+}
+
+/** Builds a line whose two factors sum past what a number holds. */
+export function createOverflowLine(id: string): LineDefinition {
+	return buildLineDefinition(
+		id,
+		id,
+		createQuantitativeDefinition(id, id, [
+			createFactorGroup('group', 'sum', [
+				createStaticFactor('first', Number.MAX_VALUE),
+				createStaticFactor('second', Number.MAX_VALUE),
+			]),
+		]),
+	)
+}
+
+/** Builds a line that rates to the largest finite number, so two of them sum past what a number holds. */
+export function createLargeLine(id: string): LineDefinition {
+	return buildLineDefinition(
+		id,
+		id,
+		createQuantitativeDefinition(
+			id,
+			id,
+			[createFactorGroup('group', 'sum', [createStaticFactor('only', Number.MAX_VALUE)])],
+			{ precision: 0 },
+		),
+	)
+}
+
+/** Configures {@link runRating}: the engine a rater is injected with, the message it throws, and the rating's shape. */
+export interface RaterRunOptions {
+	readonly engine?: ReasonInterface
+	readonly thrown?: string
+	readonly shape?: RatingDefinition['shape']
+}
+
+/** Runs one rating through a fresh rater and records the input beside the result. */
+export function runRating(
+	name: string,
+	lines: readonly LineDefinition[],
+	subject: Subject,
+	options?: RaterRunOptions,
+): RaterRun {
+	const { engine, thrown, shape } = options ?? {}
+	const definition = buildRatingDefinition(
+		'rating',
+		'Rating',
+		lines,
+		shape === undefined ? {} : { shape },
+	)
+	const rater = createRater(engine === undefined ? {} : { engine })
+	const result = rater.rate(definition, subject)
+	rater.destroy()
+	return { name, definition, subject, result, ...(thrown === undefined ? {} : { thrown }) }
+}
+
+/** Runs the passing rating and one refused rating for each cause this package reaches. */
+export function runRaterFixtures(): readonly RaterRun[] {
+	const quote = buildLineDefinition(
+		'quote',
+		'Quote',
+		createQuantitativeDefinition(
+			'quote',
+			'Quote',
+			[
+				createFactorGroup('charge', 'sum', [
+					createStaticFactor('base', 100),
+					createFieldFactor('seats', 'seats', { checks: [createCheck('seats', 'above', 0)] }),
+					createLookupFactor('region', 'region', { east: 10, west: 20 }, { fallback: 5 }),
+				]),
+			],
+			{ precision: 2 },
+		),
+		{ description: 'A quote' },
+	)
+	const failing = createReason({
+		reasoners: [createQuantitativeReasoner({ evaluator: new FailingEvaluator() })],
+		bail: false,
+	})
+	const checked = buildLineDefinition(
+		'checked',
+		'Checked',
+		createQuantitativeDefinition('checked', 'Checked', [
+			createFactorGroup('group', 'sum', [
+				createStaticFactor('flag', 5, { checks: [createCheck('age', 'above', 1)] }),
+			]),
+		]),
+	)
+	const silent = createStubEngine({
+		reasoning: 'quantitative',
+		value: 5,
+		groups: [],
+		count: 0,
+		success: false,
+		trace: [],
+		refusals: [],
+		faults: [],
+		repairs: [],
+		defaulted: [],
+	})
+	const contradicting = createStubEngine({
+		reasoning: 'quantitative',
+		value: 5,
+		groups: [],
+		count: 0,
+		success: true,
+		trace: [],
+		refusals: [{ cause: 'required' }],
+		faults: [],
+		repairs: [],
+		defaulted: [],
+	})
+	const wrong = invokeUnchecked<ReturnType<typeof createStubEngine>>(undefined, createStubEngine, [
+		{ reasoning: 'logical' },
+	])
+	const door = objectShape({ points: numberShape() })
+	const reading = buildLineDefinition(
+		'reading',
+		'Reading',
+		createQuantitativeDefinition('reading', 'Reading', [
+			createFactorGroup('group', 'sum', [createFieldFactor('points', 'points')]),
+		]),
+	)
+	const runs = [
+		runRating('passing', [quote], { id: 'subject-1', seats: 10, region: 'north' }),
+		runRating('required', [createCheckFailureLine('gated')], { age: 30 }),
+		runRating('source', [createLookupFailureLine('table')], { region: 'north' }),
+		runRating('value', [createOverflowLine('overflow')], { id: 'subject-1' }),
+		runRating('total', [createLargeLine('first'), createLargeLine('second')], {
+			id: 'subject-1',
+		}),
+		runRating('thrown', [checked], { age: 30 }, { engine: failing, thrown: EVALUATOR_FAILURE }),
+		runRating('malformed', [createLine('answered', 5)], { id: 'subject-1' }, { engine: wrong }),
+		runRating(
+			'contradiction',
+			[createLine('answered', 5)],
+			{ id: 'subject-1' },
+			{ engine: contradicting },
+		),
+		runRating('silent', [createLine('answered', 5)], { id: 'subject-1' }, { engine: silent }),
+		runRating('faults', [reading], { id: 'subject-1' }),
+		runRating('door', [reading], { points: 'seven' }, { shape: door }),
+	]
+	failing.destroy()
+	return runs
 }

@@ -2,10 +2,10 @@ import type { AuditFault, ContractShape, FieldPath, JSONValue } from '@orkestrel
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type {
 	Aggregation,
-	CheckState,
-	Comparison,
+	CheckResult,
 	QuantitativeDefinition,
 	ReasonInterface,
+	ReasonRefusal,
 	Subject,
 } from '@orkestrel/reason'
 
@@ -50,24 +50,24 @@ export interface RatingDefinition {
 	readonly shape?: ContractShape
 }
 
-/** Represents a checked-evidence row rendered into a display-neutral sentence. */
-export interface Evidence {
-	readonly field?: FieldPath
-	readonly label?: string
-	readonly comparison?: Comparison
-	readonly expected?: unknown
-	readonly actual?: unknown
-	readonly state?: CheckState
-}
-
-/** Represents a resolved quantitative factor, joined to its authored metadata. */
+/**
+ * Represents a resolved quantitative factor, joined to its authored metadata.
+ *
+ * @remarks
+ * `raw` is the source value before transforms and bounds, `actual` is what the source read at
+ * its field, and `fallback` is true when the factor's fallback supplied `raw`. `checks` holds each
+ * check beside what it read, and is empty for a factor that never ran.
+ */
 export interface WorksheetFactor {
 	readonly id: string
 	readonly name?: string
 	readonly description?: string
 	readonly applied: boolean
 	readonly value?: number
-	readonly evidence: readonly Evidence[]
+	readonly raw?: number
+	readonly actual?: unknown
+	readonly fallback: boolean
+	readonly checks: readonly CheckResult[]
 }
 
 /** Represents a resolved quantitative group, joined to its authored metadata. */
@@ -86,10 +86,14 @@ export interface Step {
 	readonly id?: string
 	readonly name?: string
 	readonly value: number
-	readonly expression?: string
 }
 
-/** Represents a quantitative definition joined to its result — the rating audit trail. */
+/**
+ * Represents a quantitative definition joined to its result — the rating audit trail.
+ *
+ * @remarks
+ * `refusals` are the engine's own, with no `path` of this package's.
+ */
 export interface Worksheet {
 	readonly id: string
 	readonly name: string
@@ -99,7 +103,7 @@ export interface Worksheet {
 	readonly groups: readonly WorksheetGroup[]
 	readonly steps: readonly Step[]
 	readonly trace: readonly string[]
-	readonly errors: readonly string[]
+	readonly refusals: readonly ReasonRefusal[]
 	readonly success: boolean
 	readonly faults: readonly AuditFault[]
 	readonly repairs: readonly AuditFault[]
@@ -128,13 +132,15 @@ export interface LineResult {
  * @remarks
  * `total` is derived by the {@link TotalHandler} (default {@link sumAmounts})
  * over `lines` — only successfully rated lines carry an `amount`. `success`
- * is `true` only when every line's `worksheet.success` is `true`.
+ * is `false` exactly when `refusals` or `faults` holds an entry. Each refusal a line
+ * gave opens its `path` with that line's id, and a total that is not a finite number is
+ * a `value` refusal with no `path`.
  */
 export interface RatingResult {
 	readonly lines: readonly LineResult[]
 	readonly total?: number
 	readonly success: boolean
-	readonly errors: readonly string[]
+	readonly refusals: readonly ReasonRefusal[]
 	readonly faults: readonly AuditFault[]
 	readonly repairs: readonly AuditFault[]
 	readonly defaulted: readonly FieldPath[]
@@ -158,15 +164,13 @@ export type RaterEventMap = {
  * `engine` — an injected {@link ReasonInterface}; when omitted, `Rater` builds
  * and owns its own quantitative-only engine (`bail: false`), destroying it on
  * `destroy()`. `total` — a {@link TotalHandler} overriding the default
- * {@link sumAmounts} projection. `labels` — field-to-label display overrides
- * threaded into every resolved {@link Evidence}.
+ * {@link sumAmounts} projection.
  */
 export interface RaterOptions {
 	readonly on?: EmitterHooks<RaterEventMap>
 	readonly error?: EmitterErrorHandler
 	readonly engine?: ReasonInterface
 	readonly total?: TotalHandler
-	readonly labels?: Readonly<Record<string, string>>
 }
 
 /**

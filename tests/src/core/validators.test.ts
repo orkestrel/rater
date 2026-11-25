@@ -1,11 +1,10 @@
 import { attempt } from '@orkestrel/contract'
-import { createLogicalDefinition } from '@orkestrel/reason'
+import { createCheck, createLogicalDefinition } from '@orkestrel/reason'
 import { createHostileValues } from '@orkestrel/test'
 import {
 	buildLineDefinition,
 	buildRatingDefinition,
 	createRater,
-	isEvidence,
 	isLineDefinition,
 	isLineResult,
 	isRatingDefinition,
@@ -168,87 +167,9 @@ describe('validators — isRatingDefinition', () => {
 	})
 })
 
-describe('validators — isEvidence', () => {
-	it('admits unknown members and prototypes while checking every typed member', () => {
-		const candidate = Object.assign(Object.create(null), {
-			field: ['account', 'age'],
-			label: '',
-			comparison: 'between',
-			expected: 18,
-			actual: { nested: true },
-			state: 'unmet',
-			extra: 'retained',
-		})
-		expect(isEvidence(candidate)).toBe(true)
-	})
-
-	it('accepts a real class instance with prototype accessors', () => {
-		const candidate = new (class {
-			get field(): readonly string[] {
-				return ['account', 'age']
-			}
-
-			get label(): string {
-				return 'Age'
-			}
-
-			get comparison(): string {
-				return 'between'
-			}
-
-			get expected(): unknown {
-				return 18
-			}
-
-			get actual(): unknown {
-				return 25
-			}
-
-			get met(): boolean {
-				return true
-			}
-		})()
-		expect(isEvidence(candidate)).toBe(true)
-	})
-
-	it('does not read unknown-typed expected or actual members, and admits their absence', () => {
-		expect(isEvidence({})).toBe(true)
-		expect(isEvidence({ expected: undefined, actual: undefined })).toBe(true)
-		expect(
-			isEvidence({
-				get expected(): never {
-					throw new Error('expected must stay unread')
-				},
-				get actual(): never {
-					throw new Error('actual must stay unread')
-				},
-			}),
-		).toBe(true)
-	})
-
-	it('accepts undefined optional members and rejects each wrong typed member', () => {
-		expect(
-			isEvidence({ field: undefined, label: undefined, comparison: undefined, met: undefined }),
-		).toBe(true)
-		expect(isEvidence({ field: [1] })).toBe(false)
-		expect(isEvidence({ label: 1 })).toBe(false)
-		expect(isEvidence({ comparison: 'near' })).toBe(false)
-		expect(isEvidence({ state: 'yes' })).toBe(false)
-	})
-
-	it('returns the explicit result for every hostile value without throwing', () => {
-		for (const [index, input] of createHostileValues().entries()) {
-			const observation = attempt(() => isEvidence(input))
-			expect(observation.success).toBe(true)
-			expect(observation.success ? observation.value : undefined, `hostile value ${index}`).toBe(
-				[true, false, false, true, true, true, false, false, false, true, true][index],
-			)
-		}
-	})
-})
-
 describe('validators — isWorksheetFactor', () => {
-	const factor = { id: 'base', applied: true, evidence: [] }
+	const factor = { id: 'base', applied: true, fallback: false, checks: [] }
+	const checked = { check: createCheck('age', 'above', 18), state: 'met', actual: 25 }
 
 	it('admits unknown members and prototypes and keeps values as plain numbers', () => {
 		const candidate = Object.assign(Object.create(null), factor, {
@@ -280,14 +201,26 @@ describe('validators — isWorksheetFactor', () => {
 				return 100
 			}
 
-			get evidence(): readonly unknown[] {
+			get raw(): number {
+				return 100
+			}
+
+			get actual(): unknown {
+				return 100
+			}
+
+			get fallback(): boolean {
+				return false
+			}
+
+			get checks(): readonly unknown[] {
 				return []
 			}
 		})()
 		expect(isWorksheetFactor(candidate)).toBe(true)
 	})
 
-	it('accepts absent and undefined optional members', () => {
+	it('accepts absent and undefined optional members, and leaves actual unread', () => {
 		expect(isWorksheetFactor(factor)).toBe(true)
 		expect(
 			isWorksheetFactor({
@@ -295,8 +228,18 @@ describe('validators — isWorksheetFactor', () => {
 				name: undefined,
 				description: undefined,
 				value: undefined,
+				raw: undefined,
 			}),
 		).toBe(true)
+		expect(
+			isWorksheetFactor({
+				...factor,
+				get actual(): never {
+					throw new Error('actual must stay unread')
+				},
+			}),
+		).toBe(true)
+		expect(isWorksheetFactor({ ...factor, actual: { nested: true }, checks: [checked] })).toBe(true)
 	})
 
 	it('rejects every wrong typed member', () => {
@@ -305,7 +248,11 @@ describe('validators — isWorksheetFactor', () => {
 		expect(isWorksheetFactor({ ...factor, description: 1 })).toBe(false)
 		expect(isWorksheetFactor({ ...factor, applied: 'yes' })).toBe(false)
 		expect(isWorksheetFactor({ ...factor, value: '1' })).toBe(false)
-		expect(isWorksheetFactor({ ...factor, evidence: [{}, { state: 'yes' }] })).toBe(false)
+		expect(isWorksheetFactor({ ...factor, raw: '1' })).toBe(false)
+		expect(isWorksheetFactor({ ...factor, fallback: 'no' })).toBe(false)
+		expect(isWorksheetFactor({ ...factor, fallback: undefined })).toBe(false)
+		expect(isWorksheetFactor({ ...factor, checks: [{}, { ...checked, state: 'yes' }] })).toBe(false)
+		expect(isWorksheetFactor({ id: 'base', applied: true, fallback: false })).toBe(false)
 	})
 
 	it('refuses every hostile value without throwing', () => {
@@ -412,17 +359,13 @@ describe('validators — isStep', () => {
 			get value(): number {
 				return 100
 			}
-
-			get expression(): string {
-				return 'sum = 100'
-			}
 		})()
 		expect(isStep(candidate)).toBe(true)
 	})
 
 	it('accepts absent and undefined optional members', () => {
 		expect(isStep(step)).toBe(true)
-		expect(isStep({ ...step, id: undefined, name: undefined, expression: undefined })).toBe(true)
+		expect(isStep({ ...step, id: undefined, name: undefined })).toBe(true)
 	})
 
 	it('rejects every wrong typed member', () => {
@@ -430,7 +373,6 @@ describe('validators — isStep', () => {
 		expect(isStep({ ...step, id: 1 })).toBe(false)
 		expect(isStep({ ...step, name: 1 })).toBe(false)
 		expect(isStep({ ...step, value: '100' })).toBe(false)
-		expect(isStep({ ...step, expression: 1 })).toBe(false)
 	})
 
 	it('refuses every hostile value without throwing', () => {
@@ -453,7 +395,7 @@ describe('validators — isWorksheet', () => {
 		groups: [],
 		steps: [],
 		trace: [],
-		errors: [],
+		refusals: [],
 		faults: [],
 		repairs: [],
 		defaulted: [],
@@ -503,7 +445,7 @@ describe('validators — isWorksheet', () => {
 				return []
 			}
 
-			get errors(): readonly string[] {
+			get refusals(): readonly unknown[] {
 				return []
 			}
 
@@ -540,7 +482,8 @@ describe('validators — isWorksheet', () => {
 		expect(isWorksheet({ ...worksheet, groups: [{}] })).toBe(false)
 		expect(isWorksheet({ ...worksheet, steps: [{}] })).toBe(false)
 		expect(isWorksheet({ ...worksheet, trace: [1] })).toBe(false)
-		expect(isWorksheet({ ...worksheet, errors: [1] })).toBe(false)
+		expect(isWorksheet({ ...worksheet, refusals: [1] })).toBe(false)
+		expect(isWorksheet({ ...worksheet, refusals: [{ cause: 'tired' }] })).toBe(false)
 		expect(isWorksheet({ ...worksheet, success: 'yes' })).toBe(false)
 	})
 
@@ -564,7 +507,7 @@ describe('validators — isLineResult', () => {
 		groups: [],
 		steps: [],
 		trace: [],
-		errors: [],
+		refusals: [],
 		faults: [],
 		repairs: [],
 		defaulted: [],
@@ -628,7 +571,7 @@ describe('validators — isRatingResult closure', () => {
 	const result = {
 		lines: [],
 		success: true,
-		errors: [],
+		refusals: [],
 		faults: [],
 		repairs: [],
 		defaulted: [],
@@ -660,7 +603,7 @@ describe('validators — isRatingResult closure', () => {
 								groups: [],
 								steps: [],
 								trace: [],
-								errors: [],
+								refusals: [],
 								faults: [],
 								repairs: [],
 								defaulted: [],
@@ -679,7 +622,7 @@ describe('validators — isRatingResult closure', () => {
 				return true
 			}
 
-			get errors(): readonly string[] {
+			get refusals(): readonly unknown[] {
 				return []
 			}
 
@@ -711,6 +654,7 @@ describe('validators — isRatingResult closure', () => {
 		expect(isRatingResult({ ...result, lines: [{}] })).toBe(false)
 		expect(isRatingResult({ ...result, total: '110' })).toBe(false)
 		expect(isRatingResult({ ...result, success: 'yes' })).toBe(false)
+		expect(isRatingResult({ ...result, refusals: ['no'] })).toBe(false)
 	})
 
 	it('refuses every hostile value without throwing', () => {

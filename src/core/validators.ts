@@ -1,6 +1,5 @@
 import type { Guard } from '@orkestrel/contract'
 import type {
-	Evidence,
 	LineDefinition,
 	LineResult,
 	RatingDefinition,
@@ -24,11 +23,11 @@ import {
 } from '@orkestrel/contract'
 import {
 	isAggregation,
-	isCheckState,
-	isComparison,
+	isCheckResult,
 	isContractShape,
 	isFieldPath,
 	isQuantitativeDefinition,
+	isReasonRefusal,
 } from '@orkestrel/reason'
 
 /**
@@ -120,48 +119,14 @@ export function isRatingDefinition(value: unknown): value is RatingDefinition {
 }
 
 /**
- * Determines whether a value is an open result-side {@link Evidence} object.
- *
- * @remarks
- * Optional `field` is checked as a `FieldPath`, `label` as a string,
- * `comparison` as a `Comparison`, and `state` as a `CheckState`, each when defined.
- * Unknown members, prototypes, and class instances are admitted. Arrays are
- * refused. `expected` and `actual` are `unknown`, so this guard does not read or
- * check them and a borrowed result is never narrowed on them; either member may
- * also be absent because `objectOf` reads declared members rather than
- * requiring or enumerating own keys.
- *
- * @param value - The value to test
- * @returns True if every checked `Evidence` member conforms; false otherwise
- *
- * @example
- * ```ts
- * import { isEvidence } from '@orkestrel/rater'
- *
- * isEvidence({ field: 'age', comparison: 'above', expected: 18, actual: 25, state: 'met' }) // true
- * ```
- */
-export function isEvidence(value: unknown): value is Evidence {
-	return objectOf(
-		{
-			field: isFieldPath,
-			label: isString,
-			comparison: isComparison,
-			state: isCheckState,
-		},
-		['field', 'label', 'comparison', 'state'],
-	)(value)
-}
-
-/**
  * Determines whether a value is an open {@link WorksheetFactor} result object.
  *
  * @remarks
- * `id`, the optional authored text, `applied`, an optional plain-number
- * `value`, and each `Evidence` entry are checked. Unknown members, prototypes,
- * and class instances are admitted and left unchecked, because a borrowed
- * result implementation may add them. Arrays are refused. Optional members may
- * be absent or read as `undefined`.
+ * `id`, the optional authored text, `applied`, `fallback`, the optional plain-number
+ * `value` and `raw`, and each `CheckResult` entry are checked. `actual` is `unknown`, so
+ * this guard does not read it. Unknown members, prototypes, and class instances are
+ * admitted and left unchecked, because a borrowed result implementation may add them. Arrays
+ * are refused. Optional members may be absent or read as `undefined`.
  *
  * @param value - The value to test
  * @returns True if every published worksheet-factor member conforms; false otherwise
@@ -170,7 +135,7 @@ export function isEvidence(value: unknown): value is Evidence {
  * ```ts
  * import { isWorksheetFactor } from '@orkestrel/rater'
  *
- * isWorksheetFactor({ id: 'base', applied: true, value: 100, evidence: [] }) // true
+ * isWorksheetFactor({ id: 'base', applied: true, value: 100, fallback: false, checks: [] }) // true
  * ```
  */
 export function isWorksheetFactor(value: unknown): value is WorksheetFactor {
@@ -181,9 +146,11 @@ export function isWorksheetFactor(value: unknown): value is WorksheetFactor {
 			description: isString,
 			applied: isBoolean,
 			value: isNumber,
-			evidence: arrayOf(isEvidence),
+			raw: isNumber,
+			fallback: isBoolean,
+			checks: arrayOf(isCheckResult),
 		},
-		['name', 'description', 'value'],
+		['name', 'description', 'value', 'raw'],
 	)(value)
 }
 
@@ -225,7 +192,7 @@ export function isWorksheetGroup(value: unknown): value is WorksheetGroup {
  * Determines whether a value is an open {@link Step} result object.
  *
  * @remarks
- * `stage` is checked through `isWorksheetStage`, `id`, `name`, and `expression` when
+ * `stage` is checked through `isWorksheetStage`, `id` and `name` when
  * defined, and `value` as a plain number. Unknown members, prototypes, and
  * class instances are admitted and left unchecked, because a borrowed result
  * implementation may add them. Arrays are refused. Optional members may be
@@ -248,9 +215,8 @@ export function isStep(value: unknown): value is Step {
 			id: isString,
 			name: isString,
 			value: isNumber,
-			expression: isString,
 		},
-		['id', 'name', 'expression'],
+		['id', 'name'],
 	)(value)
 }
 
@@ -260,7 +226,7 @@ export function isStep(value: unknown): value is Step {
  * @remarks
  * Identity, `aggregation` through reason's `isAggregation`, an optional
  * plain-number `precision`, a plain-number `value`, the nested groups and steps,
- * `trace`, `errors`, and `success` are checked. Unknown members, prototypes, and
+ * `trace`, `refusals` through reason's `isReasonRefusal`, and `success` are checked. Unknown members, prototypes, and
  * class instances are admitted and left unchecked, because a borrowed result
  * implementation may add them. Arrays are refused. Optional members may be
  * absent or read as `undefined`.
@@ -272,7 +238,7 @@ export function isStep(value: unknown): value is Step {
  * ```ts
  * import { isWorksheet } from '@orkestrel/rater'
  *
- * isWorksheet({ id: 'quote', name: 'Quote', aggregation: 'sum', value: 0, groups: [], steps: [], trace: [], errors: [], success: true, faults: [], repairs: [], defaulted: [] }) // true
+ * isWorksheet({ id: 'quote', name: 'Quote', aggregation: 'sum', value: 0, groups: [], steps: [], trace: [], refusals: [], success: true, faults: [], repairs: [], defaulted: [] }) // true
  * ```
  */
 export function isWorksheet(value: unknown): value is Worksheet {
@@ -286,7 +252,7 @@ export function isWorksheet(value: unknown): value is Worksheet {
 			groups: arrayOf(isWorksheetGroup),
 			steps: arrayOf(isStep),
 			trace: arrayOf(isString),
-			errors: arrayOf(isString),
+			refusals: arrayOf(isReasonRefusal),
 			success: isBoolean,
 			faults: arrayOf(isAuditFault),
 			repairs: arrayOf(isAuditFault),
@@ -316,7 +282,7 @@ export function isWorksheet(value: unknown): value is Worksheet {
  * ```ts
  * import { isLineResult } from '@orkestrel/rater'
  *
- * isLineResult({ id: 'base', name: 'Base', worksheet: { id: 'base', name: 'Base', aggregation: 'sum', value: 0, groups: [], steps: [], trace: [], errors: [], success: false } }) // true
+ * isLineResult({ id: 'base', name: 'Base', worksheet: { id: 'base', name: 'Base', aggregation: 'sum', value: 0, groups: [], steps: [], trace: [], refusals: [], success: false } }) // true
  * ```
  */
 export function isLineResult(value: unknown): value is LineResult {
@@ -350,7 +316,7 @@ export function isLineResult(value: unknown): value is LineResult {
  * ```ts
  * import { isRatingResult } from '@orkestrel/rater'
  *
- * isRatingResult({ lines: [], success: true, errors: [], faults: [], repairs: [], defaulted: [] }) // true
+ * isRatingResult({ lines: [], success: true, refusals: [], faults: [], repairs: [], defaulted: [] }) // true
  * ```
  */
 export function isRatingResult(value: unknown): value is RatingResult {
@@ -359,7 +325,7 @@ export function isRatingResult(value: unknown): value is RatingResult {
 			lines: arrayOf(isLineResult),
 			total: isNumber,
 			success: isBoolean,
-			errors: arrayOf(isString),
+			refusals: arrayOf(isReasonRefusal),
 			faults: arrayOf(isAuditFault),
 			repairs: arrayOf(isAuditFault),
 			defaulted: arrayOf(isFieldPath),

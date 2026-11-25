@@ -54,36 +54,72 @@ through its own `lines`. Each overload rates exactly one subject — there is no
 overload, and the subject must be a plain record or `rate` throws `RaterError`
 `'MISMATCH'`; an input that is neither an array of lines nor a `RatingDefinition`
 throws `RaterError` `'DEFINITION'`, and so does a line definition the engine's `validate` refuses. A line that cannot resolve (a missing field, a lookup miss with no `fallback`, a failed required factor) is a rating failure reported on its own `LineResult`
-(`worksheet.success: false`, no `amount`, a populated `worksheet.errors`, and `worksheet.faults` when an input is what it could not read) — the caller decides
+(`worksheet.success: false`, no `amount`, a `worksheet.refusals` entry naming the cause, and `worksheet.faults` when an input is what it could not read) — the caller decides
 what to do with a failed line, and `Rater` reports exactly what each line resolved
 to. `total` is derived from every line's `amount` by a `TotalHandler` (default
 `sumAmounts`, overridable through `RaterOptions.total`), only when every line rated, because a total over a line that refused would read as an answer for the whole subject. A `LineResult` carries an
 `amount` only when its `worksheet.success` is `true`, and a `RatingResult`'s `success`
-is `true` only when every line's `worksheet.success` is `true`. A `RatingResult` names what stopped it: `faults` lists each input no line could read, once per field, and `errors` holds one string per fault plus what no fault can say, carrying the line id.
+is `true` only when every line's `worksheet.success` is `true`. A `RatingResult` names what stopped it: `faults` lists each input no line could read, once per field, and `refusals` holds each other cause as typed state, with no sentence of this package's. A fault is never repeated as a refusal, so `success` is `false` exactly when `refusals` or `faults` holds an entry. Each refusal a line gave opens its `path` with that line's id, and a worksheet's own `refusals` are the engine's, with no `path` of this package's. A total that is not a finite number is a `value` refusal with no `path`.
+
+The rater checks what the engine answers and fails closed. An answer that is no quantitative result, or a success beside a refusal, a fault, or a value that is not a finite number, is a `malformed` refusal, and a failure that names no refusal and no fault is `silent`. The wording of each cause belongs to `@orkestrel/interpret`, which a consumer hands the result to.
 
 A `RatingDefinition` may carry a `shape`, which admits the subject through `reason`'s door before any line reads it. A refusal rates no line and names each fault, and `repairs` and `defaulted` report what the door changed. The shape is checked once per definition against what its lines read, and a shape that cannot stand or misses a field throws `RaterError` `'DEFINITION'`. A plain line list has no door.
 
-A definition crosses a boundary on `ratingDefinitionContract.is`, never `parse`. The contract checks nested shapes structurally, so `shape: 42` fails both the contract and `isRatingDefinition`. A result crosses as `projectRatingResult`, which `ratingResultContract` admits, because an evidence row's `actual` holds whatever the subject held and a worksheet's numbers may be `NaN`.
+A definition crosses a boundary on `ratingDefinitionContract.is`, never `parse`. The contract checks nested shapes structurally, so `shape: 42` fails both the contract and `isRatingDefinition`. A result crosses as `projectRatingResult`, which `ratingResultContract` admits, because a factor's `actual`, a check's `actual`, and a refusal's `actual` hold whatever the subject held and a worksheet's numbers may be `NaN`.
+
+A worksheet factor reads back what its source and its checks read: `checks` holds each check beside what it read, `actual` is what the source read at its field, `raw` is the source value before transforms and bounds, and `fallback` is `true` when the factor's fallback supplied `raw`. A factor that never ran has no checks:
+
+```ts
+import { buildLineDefinition, createRater } from '@orkestrel/rater'
+import {
+	createCheck,
+	createFactorGroup,
+	createLookupFactor,
+	createQuantitativeDefinition,
+	createStaticFactor,
+} from '@orkestrel/reason'
+
+const rater = createRater()
+const risk = buildLineDefinition(
+	'risk',
+	'Risk',
+	createQuantitativeDefinition('risk', 'Risk', [
+		createFactorGroup('drivers', 'sum', [
+			createStaticFactor('flag', 10, { checks: [createCheck('age', 'above', 18)] }),
+			createLookupFactor('region', 'region', { east: 1 }, { fallback: 7 }),
+		]),
+	]),
+)
+
+const [flag, region] =
+	rater.rate([risk], { age: 25, region: 'north' }).lines[0]?.worksheet.groups[0]?.factors ?? []
+flag?.checks[0]?.state // 'met'
+flag?.checks[0]?.actual // 25
+region?.raw // 7
+region?.actual // 'north'
+region?.fallback // true
+
+rater.destroy()
+```
 
 ### Types
 
-| Name               | Kind      | Signature                                                                                                         | Summary                                                                              |
-| ------------------ | --------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `WorksheetStage`   | type      | `'factor' \| 'group' \| 'total'`                                                                                  | Names a worksheet derivation step stage.                                             |
-| `RaterErrorCode`   | type      | `'DEFINITION' \| 'MISMATCH' \| 'DESTROYED'`                                                                       | Names a coded `RaterError` programmer-error code.                                    |
-| `TotalHandler`     | type      | `(lines: readonly LineResult[]) => number \| undefined`                                                           | Represents a pure total port over resolved lines.                                    |
-| `LineDefinition`   | interface | `{ id, name, description?, rate, metadata? }`                                                                     | Represents one rateable line — a quantitative definition joined to display metadata. |
-| `RatingDefinition` | interface | `{ id, name, description?, lines, metadata?, shape? }`                                                            | Represents a pure authored rating — a named, ordered set of lines.                   |
-| `Evidence`         | interface | `{ field?, label?, comparison?, expected?, actual?, state? }`                                                     | Represents a checked-evidence row rendered into a display-neutral sentence.          |
-| `WorksheetFactor`  | interface | `{ id, name?, description?, applied, value?, evidence }`                                                          | Represents a resolved quantitative factor, joined to its authored metadata.          |
-| `WorksheetGroup`   | interface | `{ id, name?, description?, applied, value, factors }`                                                            | Represents a resolved quantitative group, joined to its authored metadata.           |
-| `Step`             | interface | `{ stage, id?, name?, value, expression? }`                                                                       | Represents a display-neutral worksheet derivation step.                              |
-| `Worksheet`        | interface | `{ id, name, aggregation, precision?, value, groups, steps, trace, errors, success, faults, repairs, defaulted }` | Represents a quantitative definition joined to its result — the rating audit trail.  |
-| `LineResult`       | interface | `{ id, name, amount?, worksheet }`                                                                                | Represents one line's rating outcome.                                                |
-| `RatingResult`     | interface | `{ lines, total?, success, errors, faults, repairs, defaulted }`                                                  | Represents a rated outcome across every line of one `rate` call.                     |
-| `RaterEventMap`    | type      | `{ readonly rate: readonly [subject: Subject, result: RatingResult]; }`                                           | Represents the push observation surface of a `RaterInterface`.                       |
-| `RaterOptions`     | interface | `{ on?, error?, engine?, total?, labels? }`                                                                       | Configures `createRater` and the `Rater` constructor.                                |
-| `RaterInterface`   | interface | `{ emitter, rate(), destroy() }`                                                                                  | Represents the rating orchestrator over the shared quantitative reasoning engine.    |
+| Name               | Kind      | Signature                                                                                                           | Summary                                                                              |
+| ------------------ | --------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `WorksheetStage`   | type      | `'factor' \| 'group' \| 'total'`                                                                                    | Names a worksheet derivation step stage.                                             |
+| `RaterErrorCode`   | type      | `'DEFINITION' \| 'MISMATCH' \| 'DESTROYED'`                                                                         | Names a coded `RaterError` programmer-error code.                                    |
+| `TotalHandler`     | type      | `(lines: readonly LineResult[]) => number \| undefined`                                                             | Represents a pure total port over resolved lines.                                    |
+| `LineDefinition`   | interface | `{ id, name, description?, rate, metadata? }`                                                                       | Represents one rateable line — a quantitative definition joined to display metadata. |
+| `RatingDefinition` | interface | `{ id, name, description?, lines, metadata?, shape? }`                                                              | Represents a pure authored rating — a named, ordered set of lines.                   |
+| `WorksheetFactor`  | interface | `{ id, name?, description?, applied, value?, raw?, actual?, fallback, checks }`                                     | Represents a resolved quantitative factor, joined to its authored metadata.          |
+| `WorksheetGroup`   | interface | `{ id, name?, description?, applied, value, factors }`                                                              | Represents a resolved quantitative group, joined to its authored metadata.           |
+| `Step`             | interface | `{ stage, id?, name?, value }`                                                                                      | Represents a display-neutral worksheet derivation step.                              |
+| `Worksheet`        | interface | `{ id, name, aggregation, precision?, value, groups, steps, trace, refusals, success, faults, repairs, defaulted }` | Represents a quantitative definition joined to its result — the rating audit trail.  |
+| `LineResult`       | interface | `{ id, name, amount?, worksheet }`                                                                                  | Represents one line's rating outcome.                                                |
+| `RatingResult`     | interface | `{ lines, total?, success, refusals, faults, repairs, defaulted }`                                                  | Represents a rated outcome across every line of one `rate` call.                     |
+| `RaterEventMap`    | type      | `{ readonly rate: readonly [subject: Subject, result: RatingResult]; }`                                             | Represents the push observation surface of a `RaterInterface`.                       |
+| `RaterOptions`     | interface | `{ on?, error?, engine?, total? }`                                                                                  | Configures `createRater` and the `Rater` constructor.                                |
+| `RaterInterface`   | interface | `{ emitter, rate(), destroy() }`                                                                                    | Represents the rating orchestrator over the shared quantitative reasoning engine.    |
 
 `RaterInterface`'s `emitter` is a `readonly` data member and stays in this table's
 `Signature` cell; the interface's call-signature members are documented under
@@ -133,7 +169,6 @@ plain numbers, strings, or unknown values.
 | `isWorksheetStage`   | const    | `Guard<WorksheetStage>`                         | Determines whether a value is a `WorksheetStage` literal.              |
 | `isLineDefinition`   | function | `(value: unknown) => value is LineDefinition`   | Determines whether a value is an exact `LineDefinition` record.        |
 | `isRatingDefinition` | function | `(value: unknown) => value is RatingDefinition` | Determines whether a value is an exact `RatingDefinition` record.      |
-| `isEvidence`         | function | `(value: unknown) => value is Evidence`         | Determines whether a value is an open result-side `Evidence` object.   |
 | `isWorksheetFactor`  | function | `(value: unknown) => value is WorksheetFactor`  | Determines whether a value is an open `WorksheetFactor` result object. |
 | `isWorksheetGroup`   | function | `(value: unknown) => value is WorksheetGroup`   | Determines whether a value is an open `WorksheetGroup` result object.  |
 | `isStep`             | function | `(value: unknown) => value is Step`             | Determines whether a value is an open `Step` result object.            |
@@ -164,22 +199,22 @@ isRatingDefinition({ id: 'r1', name: 'Rating', lines: [] }) // true
 
 ### Helpers
 
-Pure, exported utility functions — the definition builders, the evidence construction,
-and the worksheet-joining behind `Rater`'s `rate` projection.
+Pure, exported utility functions — the definition builders, the worksheet-joining behind
+`Rater`'s `rate` projection, and the check of an engine's answer.
 
 | Name                    | Kind     | Signature                                                                                                                                                  | Summary                                                                                                                                                     |
 | ----------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `projectRatingResult`   | function | `(result: RatingResult) => JSONValue \| undefined`                                                                                                         | Projects a result to the JSON its contract reads.                                                                                                           |
 | `buildLineDefinition`   | function | `(id: string, name: string, rate: QuantitativeDefinition, overrides?: Partial<Omit<LineDefinition, 'id' \| 'name' \| 'rate'>>) => LineDefinition`          | Builds a fresh `LineDefinition` from a line id, a display name, and the line's quantitative rating definition, with `overrides` merged over those defaults. |
 | `buildRatingDefinition` | function | `(id: string, name: string, lines: readonly LineDefinition[], overrides?: Partial<Omit<RatingDefinition, 'id' \| 'name' \| 'lines'>>) => RatingDefinition` | Builds a fresh `RatingDefinition` from a rating id, a display name, and the rating's ordered lines, with `overrides` merged over those defaults.            |
-| `buildEvidence`         | function | `(check: Check, actual: unknown, state: CheckState \| undefined, labels?: Readonly<Record<string, string>>) => Evidence`                                   | Builds an `Evidence` row from an evaluated `Check`.                                                                                                         |
-| `buildEvidenceRows`     | function | `(checks: readonly Check[] \| undefined, results: readonly CheckResult[] \| undefined, labels?: Readonly<Record<string, string>>) => readonly Evidence[]`  | Builds one evidence row per authored check of a quantitative factor, joined to that check's evaluated result.                                               |
-| `buildWorksheetFactor`  | function | `(definition: Factor, results: readonly FactorResult[], labels?: Readonly<Record<string, string>>) => WorksheetFactor`                                     | Joins one authored quantitative factor to its evaluated `FactorResult`.                                                                                     |
-| `buildWorksheetGroup`   | function | `(definition: QuantitativeDefinition['groups'][number], results: readonly GroupResult[], labels?: Readonly<Record<string, string>>) => WorksheetGroup`     | Joins one authored quantitative group to its evaluated `GroupResult`.                                                                                       |
-| `buildWorksheetStep`    | function | `(stage: WorksheetStage, id: string \| undefined, name: string \| undefined, value: number, expression: string) => Step`                                   | Builds one display-neutral `Step` row.                                                                                                                      |
+| `buildWorksheetFactor`  | function | `(definition: Factor, results: readonly FactorResult[]) => WorksheetFactor`                                                                                | Joins one authored quantitative factor to its evaluated `FactorResult`.                                                                                     |
+| `buildWorksheetGroup`   | function | `(definition: QuantitativeDefinition['groups'][number], results: readonly GroupResult[]) => WorksheetGroup`                                                | Joins one authored quantitative group to its evaluated `GroupResult`.                                                                                       |
+| `buildWorksheetStep`    | function | `(stage: WorksheetStage, id: string \| undefined, name: string \| undefined, value: number) => Step`                                                       | Builds one display-neutral `Step` row.                                                                                                                      |
 | `buildWorksheetSteps`   | function | `(definition: QuantitativeDefinition, result: QuantitativeResult, groups: readonly WorksheetGroup[]) => readonly Step[]`                                   | Builds the ordered `Step` rows for a resolved `Worksheet`.                                                                                                  |
-| `buildWorksheet`        | function | `(definition: QuantitativeDefinition, result: QuantitativeResult, labels?: Readonly<Record<string, string>>) => Worksheet`                                 | Joins a `QuantitativeDefinition` and its `QuantitativeResult` into a `Worksheet` — the rating audit trail.                                                  |
-| `buildLineResult`       | function | `(definition: LineDefinition, result: QuantitativeResult, labels?: Readonly<Record<string, string>>) => LineResult`                                        | Builds a rated `LineResult` from a line's evaluated `QuantitativeResult`.                                                                                   |
+| `buildWorksheet`        | function | `(definition: QuantitativeDefinition, result: QuantitativeResult) => Worksheet`                                                                            | Joins a `QuantitativeDefinition` and its `QuantitativeResult` into a `Worksheet` — the rating audit trail.                                                  |
+| `buildLineResult`       | function | `(definition: LineDefinition, result: QuantitativeResult) => LineResult`                                                                                   | Builds a rated `LineResult` from a line's evaluated `QuantitativeResult`.                                                                                   |
+| `settleResult`          | function | `(result: QuantitativeResult) => QuantitativeResult`                                                                                                       | Holds an engine's quantitative answer to what its own members support.                                                                                      |
+| `buildMalformedResult`  | function | `() => QuantitativeResult`                                                                                                                                 | Builds the failed `QuantitativeResult` for an engine answer that is no quantitative result.                                                                 |
 | `sumAmounts`            | function | `(lines: readonly LineResult[]) => number \| undefined`                                                                                                    | Sums defined line amounts.                                                                                                                                  |
 
 Each definition builder returns a fresh object and omits an absent optional key
@@ -204,20 +239,6 @@ buildRatingDefinition('r1', 'Rating', [base])
 buildRatingDefinition('r1', 'Rating', [base], { description: 'A rating' }) // overrides merged over the defaults
 ```
 
-Evidence construction — a `Check` (and its evaluated result) rendered into a
-display-neutral `Evidence` row; `labels` (keyed by dot-joined field) override the resolved
-`label`:
-
-```ts
-import { buildEvidence, buildEvidenceRows } from '@orkestrel/rater'
-import { createCheck } from '@orkestrel/reason'
-
-const evaluated = createCheck('age', 'above', 18)
-buildEvidence(evaluated, 25, 'met') // { field: 'age', comparison: 'above', expected: 18, actual: 25, state: 'met' }
-buildEvidence(evaluated, 25, 'met', { age: 'Age' }) // labels override → adds { label: 'Age' }
-buildEvidenceRows([evaluated], [{ field: 'age', state: 'met', actual: 25 }])
-```
-
 Worksheet joining and line assembly — one authored quantitative definition and its
 evaluated result, walked into the display-neutral `Worksheet` audit trail and then a
 rated `LineResult`:
@@ -229,8 +250,10 @@ import {
 	buildWorksheet,
 	buildWorksheetFactor,
 	buildWorksheetGroup,
+	buildMalformedResult,
 	buildWorksheetStep,
 	buildWorksheetSteps,
+	settleResult,
 	sumAmounts,
 } from '@orkestrel/rater'
 import {
@@ -255,19 +278,21 @@ if (result.reasoning === 'quantitative') {
 		if (factor !== undefined) buildWorksheetFactor(factor, groupResult.factors) // one factor joined to its result
 		buildWorksheetGroup(group, result.groups) // one group joined to its result
 	}
-	buildWorksheetStep('total', definition.id, definition.name, result.value, `sum = ${result.value}`)
+	buildWorksheetStep('total', definition.id, definition.name, result.value) // { stage: 'total', id: 'risk', name: 'Risk', value: 25 }
 	buildWorksheetSteps(
 		definition,
 		result,
 		definition.groups.map((entry) => buildWorksheetGroup(entry, result.groups)),
 	) // the full ordered step list: factors, groups, then the total
-	buildWorksheet(definition, result) // the whole worksheet — groups, steps, trace, errors, success
+	buildWorksheet(definition, result) // the whole worksheet — groups, steps, trace, refusals, success
 
 	const line = buildLineDefinition('risk', 'Risk', definition)
 	buildLineResult(line, result) // the line's rated LineResult — amount present only on a successful worksheet
+	settleResult(result) // the same result: it claims nothing its members contradict
 }
 
 sumAmounts([]) // undefined — no line carries an amount
+buildMalformedResult().refusals // [{ cause: 'malformed' }] — what an engine answer that is no quantitative result becomes
 ```
 
 ### Factories
@@ -302,7 +327,6 @@ The definition and result as `ContractShape` values.
 | `worksheetStepShape`    | const | `ContractShape` | Describes a `Step` in its JSON projection.            |
 | `worksheetGroupShape`   | const | `ContractShape` | Describes a `WorksheetGroup` in its JSON projection.  |
 | `worksheetFactorShape`  | const | `ContractShape` | Describes a `WorksheetFactor` in its JSON projection. |
-| `evidenceShape`         | const | `ContractShape` | Describes an `Evidence` row in its JSON projection.   |
 | `ratingDefinitionShape` | const | `ContractShape` | Describes a `RatingDefinition`.                       |
 | `lineDefinitionShape`   | const | `ContractShape` | Describes a `LineDefinition`.                         |
 
@@ -372,10 +396,22 @@ rater.rate({ id: 'r1', name: 'Rating', lines: [base] }, { id: 'subject-1' }) // 
 rater.destroy()
 ```
 
+## Migration: wording is interpret's
+
+This package holds no sentence of its own, and `@orkestrel/interpret` words each result. Change each caller as follows:
+
+- Read `refusals` where a caller read `errors`, on a `RatingResult` and on a `Worksheet`. A refusal names its `cause`; hand the result to interpret's `narrate` function for the sentence. Tell the line a refusal belongs to by `path[0]`, which holds the line's id.
+- Read `faults` for an input a line could not read. A fault is no longer repeated in `errors`, so comparing the count of `errors` with the count of `faults` no longer separates the two.
+- Read `factor.checks`, `raw`, `actual`, and `fallback` where a caller read `factor.evidence`. Read a check's field, operator, and expected value as `checks[n].check.field`, `checks[n].check.operator`, and `checks[n].check.value`.
+- Delete each read of `Step.expression`; the step's `stage`, `id`, and `value` carry the same facts.
+- Delete the `labels` option, `buildEvidence`, `buildEvidenceRows`, `isEvidence`, and `evidenceShape`, and put each label in interpret's glossary.
+- Expect a success an engine claims beside a refusal, a fault, or a value that is not a finite number to fail closed as `malformed`, and a failure that names nothing to be `silent`.
+
 ## Tests
 
 - [`tests/guides.test.ts`](../tests/guides.test.ts) — the `## Surface` ↔ `src/core` bijection (value and type exports), the `RaterInterface` ↔ `Rater` method bijection, and the equality gate: every `Summary` cell against its declaration's description paragraph, the titled `Create a rater` fence against the `@example` block of that title (pinned so the titled pair cannot be retired silently), and the README pitch against this guide's tagline. It also runs the flagship fences and asserts the values their comments claim.
-- [`tests/src/core/Rater.test.ts`](../tests/src/core/Rater.test.ts) — line selection (only the supplied lines are evaluated, exactly once each, and an omitted line never is), the result shape (`LineResult` carries an `amount` only on a successful worksheet; `RatingResult` carries a `total` only when one is defined), quantitative-only dispatch against an injected engine that also carries a logical reasoner, rating failures (a missing lookup key with no fallback, a failed required check), totals (a custom `TotalHandler`, an all-failed rating, an empty line list), immutability against frozen inputs, engine ownership and `destroy` (idempotence, `'DESTROYED'` afterwards, an injected engine surviving), the array-of-lines and rating-definition `rate` overloads agreeing, the `'DEFINITION'` and `'MISMATCH'` errors, the `rate` event firing once per call, `labels` threading into a resolved `Evidence.label`, the defensive fallback for a non-quantitative or malformed engine result, and the finite-arithmetic guarantees.
-- [`tests/src/core/factories.test.ts`](../tests/src/core/factories.test.ts) — `createRater` returns a rater usable immediately, threads an injected engine, a total override, labels, and an `on.rate` hook together, and tears down an owned engine on `destroy` while leaving an injected one working.
-- [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — evidence construction and label application, the factor and group joins with their defaults for an absent result, the step ordering (applied factors, then the group, then the total), the full worksheet join passing `trace`, `errors`, and `success` through, `buildLineResult` carrying an `amount` only on success, `sumAmounts` over defined, negative-zero, overflowing, `NaN`, and opposing-infinity amounts, the definition builders' override merge and optional-key omission, and the round trip from each builder back through its guard.
+- [`tests/src/core/Rater.test.ts`](../tests/src/core/Rater.test.ts) — line selection (only the supplied lines are evaluated, exactly once each, and an omitted line never is), the result shape (`LineResult` carries an `amount` only on a successful worksheet; `RatingResult` carries a `total` only when one is defined), quantitative-only dispatch against an injected engine that also carries a logical reasoner, rating failures (a missing lookup key with no fallback, a failed required check), totals (a custom `TotalHandler`, an all-failed rating, an empty line list), immutability against frozen inputs, engine ownership and `destroy` (idempotence, `'DESTROYED'` afterwards, an injected engine surviving), the array-of-lines and rating-definition `rate` overloads agreeing, the `'DEFINITION'` and `'MISMATCH'` errors, the `rate` event firing once per call, the checks, raw value, source value, and fallback a worksheet factor reads back, the defensive fallback for a non-quantitative or malformed engine result, an engine that says nothing or contradicts itself failing closed, and the finite-arithmetic guarantees.
+- [`tests/src/core/integration.test.ts`](../tests/src/core/integration.test.ts) — the ownership proof: a passing rating and a refused rating for each cause this package reaches, every string of each result outside `trace` found in the definition, the subject, a closed vocabulary, or a fault, a `thrown` refusal carrying the thrown message, each line refusal opening its `path` with its line, `success` failing exactly when a refusal or a fault says why, each cause named beside its emitter, and a barrel that exports no name opening with `render` or `interpolate`.
+- [`tests/src/core/factories.test.ts`](../tests/src/core/factories.test.ts) — `createRater` returns a rater usable immediately, threads an injected engine, a total override, and an `on.rate` hook together, and tears down an owned engine on `destroy` while leaving an injected one working.
+- [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — the factor and group joins with their defaults for an absent result, the step ordering (applied factors, then the group, then the total), the full worksheet join passing `trace`, `refusals`, and `success` through, `buildLineResult` carrying an `amount` only on success, `settleResult` failing a contradicting success closed and naming a silent failure, `buildMalformedResult`, `sumAmounts` over defined, negative-zero, overflowing, `NaN`, and opposing-infinity amounts, the definition builders' override merge and optional-key omission, and the round trip from each builder back through its guard.
 - [`tests/src/core/validators.test.ts`](../tests/src/core/validators.test.ts) — each guard against its accepted shapes, its wrong-typed and missing members, adversarial input (junk, cycles, hostile prototypes, revoked proxies) answered without throwing, the exact `recordOf` posture rejecting an extra key on an authored definition, and the open `objectOf` posture admitting unknown members, prototypes, and class instances on a borrowed result.

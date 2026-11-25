@@ -14,10 +14,10 @@ import {
 } from '@orkestrel/contract'
 import {
 	AGGREGATIONS,
-	CHECK_STATES,
-	COMPARISONS,
+	checkResultShape,
 	fieldPathShape,
 	quantitativeDefinitionShape,
+	reasonRefusalShape,
 } from '@orkestrel/reason'
 import { WORKSHEET_STAGES } from './constants.js'
 
@@ -45,16 +45,6 @@ export const ratingDefinitionShape: ContractShape = objectShape({
 	shape: optionalShape(shapeShape()),
 })
 
-/** Describes an `Evidence` row in its JSON projection. */
-export const evidenceShape: ContractShape = objectShape({
-	field: optionalShape(fieldPathShape),
-	label: optionalShape(stringShape()),
-	comparison: optionalShape(literalShape(COMPARISONS)),
-	expected: optionalShape(jsonShape()),
-	actual: optionalShape(jsonShape()),
-	state: optionalShape(literalShape(CHECK_STATES)),
-})
-
 /** Describes a `WorksheetFactor` in its JSON projection. */
 export const worksheetFactorShape: ContractShape = objectShape({
 	id: stringShape(),
@@ -62,7 +52,10 @@ export const worksheetFactorShape: ContractShape = objectShape({
 	description: optionalShape(stringShape()),
 	applied: booleanShape(),
 	value: optionalShape(nullableShape(numberShape())),
-	evidence: arrayShape(evidenceShape),
+	raw: optionalShape(nullableShape(numberShape())),
+	actual: optionalShape(jsonShape()),
+	fallback: booleanShape(),
+	checks: arrayShape(checkResultShape),
 })
 
 /** Describes a `WorksheetGroup` in its JSON projection. */
@@ -81,7 +74,6 @@ export const worksheetStepShape: ContractShape = objectShape({
 	id: optionalShape(stringShape()),
 	name: optionalShape(stringShape()),
 	value: nullableShape(numberShape()),
-	expression: optionalShape(stringShape()),
 })
 
 /** Describes a `Worksheet` in its JSON projection. */
@@ -94,7 +86,7 @@ export const worksheetShape: ContractShape = objectShape({
 	groups: arrayShape(worksheetGroupShape),
 	steps: arrayShape(worksheetStepShape),
 	trace: arrayShape(stringShape()),
-	errors: arrayShape(stringShape()),
+	refusals: arrayShape(reasonRefusalShape),
 	success: booleanShape(),
 	faults: arrayShape(auditFaultShape()),
 	repairs: arrayShape(auditFaultShape()),
@@ -114,7 +106,7 @@ export const ratingResultShape: ContractShape = objectShape({
 	lines: arrayShape(lineResultShape),
 	total: optionalShape(nullableShape(numberShape())),
 	success: booleanShape(),
-	errors: arrayShape(stringShape()),
+	refusals: arrayShape(reasonRefusalShape),
 	faults: arrayShape(auditFaultShape()),
 	repairs: arrayShape(auditFaultShape()),
 	defaulted: arrayShape(fieldPathShape),

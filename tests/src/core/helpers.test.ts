@@ -1,14 +1,15 @@
+import type { QuantitativeResult } from '@orkestrel/reason'
 import {
 	createCheck,
 	createFactorGroup,
 	createQuantitativeDefinition,
 	createStaticFactor,
+	isQuantitativeResult,
 } from '@orkestrel/reason'
 import {
-	buildEvidence,
-	buildEvidenceRows,
 	buildLineDefinition,
 	buildLineResult,
+	buildMalformedResult,
 	buildRatingDefinition,
 	buildWorksheet,
 	buildWorksheetFactor,
@@ -17,6 +18,7 @@ import {
 	buildWorksheetSteps,
 	isLineDefinition,
 	isRatingDefinition,
+	settleResult,
 	sumAmounts,
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
@@ -26,49 +28,10 @@ import {
 	createLine,
 	createLineResult,
 	createLookupFailureLine,
+	createQuantitativeResult,
 	createQuoteRate,
 	createSubject,
 } from '../../setup.js'
-
-describe('helpers — buildEvidence and buildEvidenceRows', () => {
-	it('builds one evidence row from a check, applying a label when provided', () => {
-		const entry = createCheck('age', 'above', 18)
-		expect(buildEvidence(entry, 25, 'met')).toEqual({
-			field: 'age',
-			comparison: 'above',
-			expected: 18,
-			actual: 25,
-			state: 'met',
-		})
-		expect(buildEvidence(entry, 25, 'met', { age: 'Age' }).label).toBe('Age')
-	})
-
-	it('omits state when undefined and label when unmapped', () => {
-		const entry = createCheck('age', 'above', 18)
-		const evidence = buildEvidence(entry, undefined, undefined)
-		expect(evidence).toEqual({
-			field: 'age',
-			comparison: 'above',
-			expected: 18,
-			actual: undefined,
-		})
-		expect('state' in evidence).toBe(false)
-		expect('label' in evidence).toBe(false)
-	})
-
-	it('joins checks and results by index, tolerating a shorter results list', () => {
-		const checks = [createCheck('age', 'above', 18), createCheck('state', 'equals', 'CA')]
-		const results = [{ field: 'age', state: 'met' as const, actual: 25 }]
-		const evidence = buildEvidenceRows(checks, results)
-		expect(evidence).toHaveLength(2)
-		expect(evidence[0]?.state).toBe('met')
-		expect(evidence[1]?.state).toBeUndefined()
-	})
-
-	it('returns an empty list for absent checks', () => {
-		expect(buildEvidenceRows(undefined, undefined)).toEqual([])
-	})
-})
 
 describe('helpers — worksheet joins', () => {
 	it('joins a factor and a group to their evaluated results', () => {
@@ -93,7 +56,7 @@ describe('helpers — worksheet joins', () => {
 		engine.destroy()
 	})
 
-	it('threads labels into a joined factor evidence row', () => {
+	it('joins a factor to its checks beside what they read, and to what its source read', () => {
 		const engine = createEngine()
 		const definition = createQuoteRate()
 		const result = engine.reason(createSubject({ seats: 10 }), definition)
@@ -101,8 +64,11 @@ describe('helpers — worksheet joins', () => {
 		const group = definition.groups[0]
 		const factor = group?.factors[1]
 		if (factor === undefined) throw new Error('expected a factor')
-		const joined = buildWorksheetFactor(factor, result.groups[0]?.factors ?? [], { seats: 'Seats' })
-		expect(joined.evidence[0]?.label).toBe('Seats')
+		const joined = buildWorksheetFactor(factor, result.groups[0]?.factors ?? [])
+		expect(joined.checks).toEqual([
+			{ check: createCheck('seats', 'above', 0), state: 'met', actual: 10 },
+		])
+		expect(joined).toMatchObject({ raw: 10, actual: 10, fallback: false })
 		engine.destroy()
 	})
 
@@ -114,27 +80,26 @@ describe('helpers — worksheet joins', () => {
 		expect(joined.factors).toEqual([])
 	})
 
-	it('defaults a factor with no matching result, still building evidence from authored checks', () => {
+	it('defaults a factor with no matching result to no checks, no source value, and no fallback', () => {
 		const definition = createQuoteRate()
 		const group = definition.groups[0]
 		const factor = group?.factors[1]
 		if (factor === undefined) throw new Error('expected a factor')
 		const joined = buildWorksheetFactor(factor, [])
 		expect(joined.applied).toBe(false)
-		expect('value' in joined).toBe(false)
-		expect(joined.evidence).toHaveLength(1)
-		expect(joined.evidence[0]?.field).toBe('seats')
+		expect(Object.keys(joined)).toEqual(['id', 'name', 'applied', 'fallback', 'checks'])
+		expect(joined.fallback).toBe(false)
+		expect(joined.checks).toEqual([])
 	})
 })
 
 describe('helpers — buildWorksheetStep and buildWorksheetSteps', () => {
 	it('builds a single step row', () => {
-		expect(buildWorksheetStep('total', 'quote', 'Quote', 110, 'sum = 110')).toEqual({
+		expect(buildWorksheetStep('total', 'quote', 'Quote', 110)).toEqual({
 			stage: 'total',
 			id: 'quote',
 			name: 'Quote',
 			value: 110,
-			expression: 'sum = 110',
 		})
 	})
 
@@ -165,7 +130,7 @@ describe('helpers — buildWorksheetStep and buildWorksheetSteps', () => {
 			count: 0,
 			success: false,
 			trace: [],
-			errors: [],
+			refusals: [],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -177,7 +142,7 @@ describe('helpers — buildWorksheetStep and buildWorksheetSteps', () => {
 })
 
 describe('helpers — buildWorksheet', () => {
-	it('joins a definition and its result into the full audit trail, passing through trace/errors/success', () => {
+	it('joins a definition and its result into the full audit trail, passing through trace/refusals/success', () => {
 		const engine = createEngine()
 		const definition = createQuoteRate()
 		const result = engine.reason(createSubject({ seats: 10 }), definition)
@@ -187,7 +152,7 @@ describe('helpers — buildWorksheet', () => {
 		expect(worksheet.value).toBe(110)
 		expect(worksheet.groups).toHaveLength(1)
 		expect(worksheet.trace).toEqual(result.trace)
-		expect(worksheet.errors).toEqual(result.errors)
+		expect(worksheet.refusals).toEqual(result.refusals)
 		expect(worksheet.success).toBe(result.success)
 		engine.destroy()
 	})
@@ -338,36 +303,51 @@ describe('sumAmounts — a line that refused', () => {
 	it('leaves no total, even beside lines that rated', () => {
 		const rated = buildLineResult(
 			buildLineDefinition('a', 'A', createQuantitativeDefinition('a', 'A', [])),
-			{
-				reasoning: 'quantitative',
-				value: 5,
-				groups: [],
-				count: 0,
-				success: true,
-				trace: [],
-				errors: [],
-				faults: [],
-				repairs: [],
-				defaulted: [],
-			},
+			createQuantitativeResult({ success: true }),
 		)
 		const refused = buildLineResult(
 			buildLineDefinition('b', 'B', createQuantitativeDefinition('b', 'B', [])),
-			{
-				reasoning: 'quantitative',
-				value: 0,
-				groups: [],
-				count: 0,
-				success: false,
-				trace: [],
-				errors: ['no'],
-				faults: [],
-				repairs: [],
-				defaulted: [],
-			},
+			createQuantitativeResult({ value: 0, refusals: [{ cause: 'required' }] }),
 		)
 		expect(sumAmounts([rated])).toBe(5)
 		expect(sumAmounts([rated, refused])).toBeUndefined()
 		expect(sumAmounts([])).toBeUndefined()
+	})
+})
+
+describe('helpers — settleResult', () => {
+	const fault = { reason: 'missing', path: 'a', expected: 'number' } as const
+
+	it('returns a result that is what it claims', () => {
+		const succeeded = createQuantitativeResult({ success: true })
+		const failed = createQuantitativeResult({ refusals: [{ cause: 'required' }] })
+		const unread = createQuantitativeResult({ faults: [fault] })
+		expect(settleResult(succeeded)).toBe(succeeded)
+		expect(settleResult(failed)).toBe(failed)
+		expect(settleResult(unread)).toBe(unread)
+	})
+
+	it('says silent for a failure that names no refusal and no fault', () => {
+		expect(settleResult(createQuantitativeResult()).refusals).toEqual([{ cause: 'silent' }])
+	})
+
+	it.each<[string, Partial<QuantitativeResult>, readonly string[]]>([
+		['a refusal', { refusals: [{ cause: 'required' }] }, ['required', 'malformed']],
+		['a fault', { faults: [fault] }, ['malformed']],
+		['a value that is not a number', { value: Number.NaN }, ['malformed']],
+		['an infinite value', { value: Number.POSITIVE_INFINITY }, ['malformed']],
+	])('fails closed on a success beside %s', (_name, overrides, causes) => {
+		const settled = settleResult(createQuantitativeResult({ success: true, ...overrides }))
+		expect(settled.success).toBe(false)
+		expect(settled.refusals.map((refusal) => refusal.cause)).toEqual(causes)
+	})
+})
+
+describe('helpers — buildMalformedResult', () => {
+	it('fails with one malformed refusal and reads no value', () => {
+		const result = buildMalformedResult()
+		expect(result.success).toBe(false)
+		expect(result.refusals).toEqual([{ cause: 'malformed' }])
+		expect(isQuantitativeResult(result)).toBe(true)
 	})
 })

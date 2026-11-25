@@ -4,6 +4,7 @@ import type {
 	QuantitativeDefinition,
 	QuantitativeResult,
 	ReasonInterface,
+	ReasonRefusal,
 	ReasonResult,
 	Subject,
 } from '@orkestrel/reason'
@@ -18,14 +19,7 @@ import type {
 	TotalHandler,
 } from './types.js'
 import { Emitter } from '@orkestrel/emitter'
-import {
-	arrayOf,
-	describeFaults,
-	isArray,
-	isFiniteNumber,
-	isRecord,
-	isString,
-} from '@orkestrel/contract'
+import { arrayOf, isFiniteNumber, isRecord } from '@orkestrel/contract'
 import {
 	createQuantitativeReasoner,
 	createReason,
@@ -34,11 +28,12 @@ import {
 	filterUniqueFields,
 	isQuantitativeResult,
 	isReasonError,
+	nestRefusals,
 	scanShape,
 	scanShapeReads,
 } from '@orkestrel/reason'
 import { RaterError } from './errors.js'
-import { buildLineResult, sumAmounts } from './helpers.js'
+import { buildLineResult, buildMalformedResult, settleResult, sumAmounts } from './helpers.js'
 import { isLineDefinition, isRatingDefinition } from './validators.js'
 
 /**
@@ -68,7 +63,6 @@ export class Rater implements RaterInterface {
 	readonly #engine: ReasonInterface
 	readonly #owned: boolean
 	readonly #total: TotalHandler | undefined
-	readonly #labels: Readonly<Record<string, string>> | undefined
 	readonly #door = createSubjectDoor()
 	readonly #valid = new WeakSet<RatingDefinition>()
 	#destroyed = false
@@ -86,7 +80,6 @@ export class Rater implements RaterInterface {
 			this.#owned = false
 		}
 		this.#total = options?.total
-		this.#labels = options?.labels
 	}
 
 	get emitter(): EmitterInterface<RaterEventMap> {
@@ -106,7 +99,7 @@ export class Rater implements RaterInterface {
 			const refused: RatingResult = {
 				lines: [],
 				success: false,
-				errors: admission.errors,
+				refusals: admission.refusals,
 				faults: admission.faults,
 				repairs: [],
 				defaulted: [],
@@ -123,13 +116,14 @@ export class Rater implements RaterInterface {
 		const total = overflowed ? undefined : summed
 		const success = rated && !overflowed
 		const faults = filterUniqueFaults(results.flatMap((entry) => entry.worksheet.faults))
-		const said = new Set(faults.map((fault) => describeFaults([fault])))
-		// `success` is the verdict, so a line that failed and said nothing still has to say so.
-		const other = results.flatMap((entry) => {
-			const { errors, success: settled } = entry.worksheet
-			if (!settled && errors.length === 0) return [`${entry.id}: The line failed and said nothing`]
-			return errors.filter((error) => !said.has(error)).map((error) => `${entry.id}: ${error}`)
-		})
+		// A line's refusals, each located under its id, then the total's, which belongs to no line.
+		const unfinite: readonly ReasonRefusal[] = overflowed
+			? [{ cause: 'value', actual: summed }]
+			: []
+		const refusals = [
+			...results.flatMap((entry) => nestRefusals(entry.worksheet.refusals, entry.id)),
+			...unfinite,
+		]
 		const repairs = filterUniqueFaults([
 			...admission.repairs,
 			...results.flatMap((entry) => entry.worksheet.repairs),
@@ -142,7 +136,7 @@ export class Rater implements RaterInterface {
 			lines: results,
 			...(total === undefined ? {} : { total }),
 			success,
-			errors: [...other, ...said, ...(overflowed ? ['The total is not a finite number'] : [])],
+			refusals,
 			faults,
 			repairs,
 			defaulted,
@@ -192,7 +186,7 @@ export class Rater implements RaterInterface {
 
 	#rateLine(line: LineDefinition, subject: Subject): LineResult {
 		const result = this.#reasonQuantitative(subject, line.rate)
-		return buildLineResult(line, result, this.#labels)
+		return buildLineResult(line, result)
 	}
 
 	// Narrows the engine's answer to a QuantitativeResult, and reads nothing it has not checked:
@@ -200,30 +194,7 @@ export class Rater implements RaterInterface {
 	// contradicts itself refuses, because `success` is the verdict and it has to be earned.
 	#reasonQuantitative(subject: Subject, definition: QuantitativeDefinition): QuantitativeResult {
 		const result: unknown = this.#reason(subject, definition)
-		if (isQuantitativeResult(result)) return this.#settle(result)
-		const answer = isRecord(result) ? result : {}
-		const named = isString(answer.reasoning) ? answer.reasoning : 'something else'
-		const said = isArray<unknown>(answer.errors) ? answer.errors.filter(isString) : []
-		return {
-			reasoning: 'quantitative',
-			value: 0,
-			groups: [],
-			count: 0,
-			success: false,
-			trace: [],
-			errors: [...said, `Expected quantitative result, got ${named}`],
-			faults: [],
-			repairs: [],
-			defaulted: [],
-		}
-	}
-
-	#settle(result: QuantitativeResult): QuantitativeResult {
-		if (!result.success) return result
-		const clean = result.errors.length === 0 && result.faults.length === 0
-		if (clean && isFiniteNumber(result.value)) return result
-		const said = result.errors.length > 0 ? [] : ['The line succeeded beside a fault or no value']
-		return { ...result, success: false, errors: [...result.errors, ...said] }
+		return isQuantitativeResult(result) ? settleResult(result) : buildMalformedResult()
 	}
 
 	// An invalid line definition is an authoring error, so it reaches the caller as one.

@@ -22,13 +22,12 @@ describe('factories — createRater', () => {
 		engine.destroy()
 	})
 
-	it('threads an injected engine, a total override, labels, and an on.rate hook together', () => {
+	it('threads an injected engine, a total override, and an on.rate hook together', () => {
 		const engine = createEngine()
 		const recorder = createRecorder<[subject: ReturnType<typeof createSubject>, result: unknown]>()
 		const rater = createRater({
 			engine,
 			total: () => 999,
-			labels: { seats: 'Seat Count' },
 			on: { rate: recorder.handler },
 		})
 		const line = buildLineDefinition('quote', 'Quote', createQuoteRate())
@@ -39,10 +38,10 @@ describe('factories — createRater', () => {
 		if (rated === undefined) throw new Error('Expected one rated line')
 		const group = rated.worksheet.groups[0]
 		if (group === undefined) throw new Error('Expected one worksheet group')
-		const evidence = group.factors
-			.flatMap((factor) => factor.evidence)
-			.find((entry) => entry.field === 'seats')
-		expect(evidence?.label).toBe('Seat Count')
+		const check = group.factors
+			.flatMap((factor) => factor.checks)
+			.find((entry) => entry.check.field === 'seats')
+		expect(check?.actual).toBe(10)
 		expect(recorder.count).toBe(1)
 		const call = recorder.calls[0]
 		if (call === undefined) throw new Error('Expected one recorded call')

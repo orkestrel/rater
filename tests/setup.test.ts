@@ -7,14 +7,20 @@
 // `tests/src/core/**`'s subject and is not re-proven here.
 
 import type { LineResult } from '@src/core'
+import { REASON_REFUSAL_CAUSES } from '@orkestrel/reason'
+import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	buildRaterContractCases,
+	collectStrings,
 	createCheckFailureLine,
 	createEngine,
+	createLargeLine,
 	createLine,
 	createLineResult,
 	createLookupFailureLine,
+	createOverflowLine,
+	createQuantitativeResult,
 	createQuoteRate,
 	createStaticRate,
 	createStubEngine,
@@ -22,7 +28,16 @@ import {
 	createTotalRecorder,
 	createWorksheet,
 	deepFreeze,
+	EVALUATOR_FAILURE,
 	EXTREME_NUMBERS,
+	FailingEvaluator,
+	listCauses,
+	listUnowned,
+	RATER_CAUSES,
+	RATER_VOCABULARY,
+	runRaterFixtures,
+	runRating,
+	selectRun,
 	StubEngine,
 } from './setup.js'
 
@@ -37,7 +52,7 @@ describe('setup — standing contract table', () => {
 			'factor',
 			'group',
 			'step',
-			'evidence',
+			'check',
 		])
 	})
 })
@@ -140,7 +155,9 @@ describe('setup — failure scenarios', () => {
 		const missing = engine.reason(createSubject({ region: 'north' }), line.rate)
 		const present = engine.reason(createSubject({ region: 'west' }), line.rate)
 		expect(missing.success).toBe(false)
-		expect(missing.errors.join(' ')).toContain('region')
+		expect(missing.refusals).toEqual([
+			{ cause: 'source', factor: 'region', group: 'group', field: 'region', actual: 'north' },
+		])
 		expect(present.success).toBe(true)
 		expect(present.reasoning === 'quantitative' ? present.value : undefined).toBe(20)
 		engine.destroy()
@@ -152,7 +169,9 @@ describe('setup — failure scenarios', () => {
 		const below = engine.reason(createSubject({ age: 65 }), line.rate)
 		const above = engine.reason(createSubject({ age: 66 }), line.rate)
 		expect(below.success).toBe(false)
-		expect(below.errors.join(' ')).toContain('flag')
+		expect(below.refusals.map((refusal) => [refusal.cause, refusal.factor])).toEqual([
+			['required', 'flag'],
+		])
 		expect(above.success).toBe(true)
 		expect(above.reasoning === 'quantitative' ? above.value : undefined).toBe(5)
 		engine.destroy()
@@ -211,7 +230,7 @@ describe('setup — result stubs', () => {
 			groups: [],
 			steps: [],
 			trace: [],
-			errors: [],
+			refusals: [],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -227,5 +246,84 @@ describe('setup — result stubs', () => {
 		expect([rated.amount, rated.worksheet.success]).toEqual([5, true])
 		expect('amount' in unrated).toBe(false)
 		expect(unrated.worksheet.success).toBe(false)
+	})
+
+	it('builds a failed quantitative result that names nothing, and lets overrides replace it', () => {
+		const result = createQuantitativeResult()
+		expect([result.success, result.refusals, result.faults, result.value]).toEqual([
+			false,
+			[],
+			[],
+			5,
+		])
+		expect(createQuantitativeResult({ success: true, value: 1 })).toMatchObject({
+			success: true,
+			value: 1,
+		})
+	})
+})
+
+describe('setup — the ownership proof', () => {
+	it('collects the strings under a value, its keys when asked, and none under a skipped key', () => {
+		const value = { name: 'a', trace: ['t'], nested: [{ id: 'b' }], count: 3 }
+		expect(collectStrings(value, false, new Set(), new Set())).toEqual(['a', 't', 'b'])
+		expect(collectStrings(value, false, new Set(['trace']), new Set())).toEqual(['a', 'b'])
+		expect(collectStrings(value, true, new Set(['trace']), new Set())).toEqual([
+			'name',
+			'a',
+			'nested',
+			'id',
+			'b',
+			'count',
+		])
+	})
+
+	it('reads a cycle once and a leaf that is no string as nothing', () => {
+		const cycle: Record<string, unknown> = { name: 'a' }
+		cycle.self = cycle
+		expect(collectStrings(cycle, false, new Set(), new Set())).toEqual(['a'])
+		expect(collectStrings(7, false, new Set(), new Set())).toEqual([])
+	})
+
+	it('runs a rating beside its input, and flags a string no source holds', () => {
+		const run = runRating('plain', [createLine('a', 10)], createSubject())
+		expect(listUnowned(run)).toEqual([])
+		const foreign = {
+			...run,
+			result: { ...run.result, refusals: [{ cause: 'malformed' as const, message: 'a sentence' }] },
+		}
+		expect(listUnowned(foreign)).toEqual(['a sentence'])
+		expect(listUnowned({ ...foreign, thrown: 'a sentence' })).toEqual([])
+	})
+
+	it('names each cause once, in the vocabulary, with the emitter and whether a fixture reaches it', () => {
+		expect(Object.keys(RATER_CAUSES).toSorted()).toEqual([...REASON_REFUSAL_CAUSES].toSorted())
+		expect(RATER_VOCABULARY.has('malformed')).toBe(true)
+		expect(RATER_VOCABULARY.has('a sentence')).toBe(false)
+	})
+
+	it('runs every fixture to the causes its name claims', () => {
+		const runs = runRaterFixtures()
+		const named = ['passing', 'required', 'source', 'total', 'faults'].map((name) =>
+			listCauses(selectRun(runs, name).result),
+		)
+		expect(named).toEqual([[], ['required', 'required'], ['source', 'source'], ['value'], []])
+		expect(selectRun(runs, 'faults').result.faults).toHaveLength(1)
+		expect(captureError(() => selectRun(runs, 'absent'))).toBeInstanceOf(Error)
+	})
+
+	it('overflows two lines past what a number holds and throws one message from every call', () => {
+		const engine = createEngine()
+		const overflowed = engine.reason(createSubject(), createOverflowLine('big').rate)
+		expect(overflowed.refusals.map((refusal) => refusal.cause)).toEqual(['value'])
+		const large = engine.reason(createSubject(), createLargeLine('big').rate)
+		expect([large.success, large.reasoning === 'quantitative' ? large.value : undefined]).toEqual([
+			true,
+			Number.MAX_VALUE,
+		])
+		engine.destroy()
+		const evaluator = new FailingEvaluator()
+		expect(captureError(() => evaluator.evaluate())).toHaveProperty('message', EVALUATOR_FAILURE)
+		expect(captureError(() => evaluator.batch())).toHaveProperty('message', EVALUATOR_FAILURE)
 	})
 })

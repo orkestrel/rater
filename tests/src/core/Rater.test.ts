@@ -12,12 +12,12 @@ import {
 	createCheck,
 	createFactorGroup,
 	createFieldFactor,
+	createLookupFactor,
 	createQuantitativeDefinition,
 	createStaticFactor,
 } from '@orkestrel/reason'
 import * as core from '@src/core'
 import {
-	buildEvidence,
 	buildLineDefinition,
 	buildRatingDefinition,
 	createRater,
@@ -106,7 +106,7 @@ describe('Rater — result shape', () => {
 			'lines',
 			'total',
 			'success',
-			'errors',
+			'refusals',
 			'faults',
 			'repairs',
 			'defaulted',
@@ -114,7 +114,7 @@ describe('Rater — result shape', () => {
 		expect(Object.keys(withoutTotal)).toEqual([
 			'lines',
 			'success',
-			'errors',
+			'refusals',
 			'faults',
 			'repairs',
 			'defaulted',
@@ -124,6 +124,10 @@ describe('Rater — result shape', () => {
 
 	it('the barrel exposes none of the removed program-era symbols', () => {
 		const removed = [
+			'buildEvidence',
+			'buildEvidenceRows',
+			'isEvidence',
+			'evidenceShape',
 			'combineEligibilities',
 			'isEligibility',
 			'deriveStatus',
@@ -205,7 +209,8 @@ describe('Rater — rating failures', () => {
 		if (line === undefined) throw new Error('expected a line result')
 		expect(line.worksheet.success).toBe(false)
 		expect(line.amount).toBeUndefined()
-		expect(line.worksheet.errors.length).toBeGreaterThan(0)
+		expect(line.worksheet.refusals.map((refusal) => refusal.cause)).toEqual(['source'])
+		expect(result.refusals.map((refusal) => refusal.cause)).toEqual(['source'])
 		expect(result.success).toBe(false)
 		rater.destroy()
 	})
@@ -217,7 +222,8 @@ describe('Rater — rating failures', () => {
 		if (line === undefined) throw new Error('expected a line result')
 		expect(line.worksheet.success).toBe(false)
 		expect(line.amount).toBeUndefined()
-		expect(line.worksheet.errors.length).toBeGreaterThan(0)
+		expect(line.worksheet.refusals.map((refusal) => refusal.cause)).toEqual(['required'])
+		expect(result.refusals.map((refusal) => refusal.cause)).toEqual(['required'])
 		expect(result.success).toBe(false)
 		rater.destroy()
 	})
@@ -262,7 +268,7 @@ describe('Rater — totals', () => {
 		expect(result).toEqual({
 			lines: [],
 			success: true,
-			errors: [],
+			refusals: [],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -383,22 +389,28 @@ describe('Rater — events', () => {
 	})
 })
 
-describe('Rater — labels', () => {
-	it('threads the labels option into a resolved Evidence.label', () => {
+describe('Rater — what a factor read', () => {
+	it('joins each check beside what it read, and the source value a factor took', () => {
 		const line = buildLineDefinition(
 			'line',
 			'Line',
 			createQuantitativeDefinition('quote', 'Quote', [
 				createFactorGroup('group', 'sum', [
 					createStaticFactor('flag', 10, { checks: [createCheck('age', 'above', 18)] }),
+					createFieldFactor('seats', 'seats'),
+					createLookupFactor('region', 'region', { east: 1 }, { fallback: 7 }),
 				]),
 			]),
 		)
-		const rater = createRater({ labels: { age: 'Age' } })
-		const result = rater.rate([line], createSubject({ age: 25 }))
-		const evidence = result.lines[0]?.worksheet.groups[0]?.factors[0]?.evidence[0]
-		if (evidence === undefined) throw new Error('expected an evidence row')
-		expect(evidence.label).toBe('Age')
+		const rater = createRater()
+		const result = rater.rate([line], createSubject({ age: 25, region: 'north' }))
+		const [flag, seats, region] = result.lines[0]?.worksheet.groups[0]?.factors ?? []
+		expect(flag?.checks).toEqual([
+			{ check: createCheck('age', 'above', 18), state: 'met', actual: 25 },
+		])
+		expect(flag?.fallback).toBe(false)
+		expect([seats?.raw, seats?.actual, seats?.fallback, seats?.checks]).toEqual([10, 10, false, []])
+		expect([region?.raw, region?.actual, region?.fallback]).toEqual([7, 'north', true])
 		rater.destroy()
 	})
 })
@@ -412,7 +424,7 @@ describe('Rater — defensive engine contract', () => {
 			count: 0,
 			success: false,
 			trace: [],
-			errors: ['e'],
+			refusals: [{ cause: 'depth', depth: 3 }],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -423,16 +435,14 @@ describe('Rater — defensive engine contract', () => {
 		if (line === undefined) throw new Error('expected a line result')
 		expect(line.worksheet.success).toBe(false)
 		expect(Object.hasOwn(line, 'amount')).toBe(false)
-		expect(line.worksheet.errors).toContain('e')
-		expect(
-			line.worksheet.errors.some((message) => message.includes('Expected quantitative result')),
-		).toBe(true)
+		expect(line.worksheet.refusals).toEqual([{ cause: 'malformed' }])
+		expect(result.refusals).toEqual([{ cause: 'malformed', path: ['a'] }])
 		expect(result.success).toBe(false)
 		expect(Object.hasOwn(result, 'total')).toBe(false)
 		rater.destroy()
 	})
 
-	it('tolerates an engine result missing the errors array through the defensive fallback', () => {
+	it('tolerates an engine result missing the refusals array through the defensive fallback', () => {
 		const stub = invokeUnchecked<ReturnType<typeof createStubEngine>>(undefined, createStubEngine, [
 			{ reasoning: 'logical' },
 		])
@@ -442,9 +452,7 @@ describe('Rater — defensive engine contract', () => {
 		if (line === undefined) throw new Error('expected a line result')
 		expect(line.worksheet.success).toBe(false)
 		expect(Object.hasOwn(line, 'amount')).toBe(false)
-		expect(
-			line.worksheet.errors.some((message) => message.includes('Expected quantitative result')),
-		).toBe(true)
+		expect(line.worksheet.refusals).toEqual([{ cause: 'malformed' }])
 		expect(result.success).toBe(false)
 		expect(Object.hasOwn(result, 'total')).toBe(false)
 		rater.destroy()
@@ -495,9 +503,7 @@ describe('Rater — finite guarantees', () => {
 		expect(Number.isNaN(lineResult.worksheet.value)).toBe(true)
 		expect(lineResult.worksheet.success).toBe(false)
 		expect(Object.hasOwn(lineResult, 'amount')).toBe(false)
-		expect(
-			lineResult.worksheet.errors.some((message) => message.toLowerCase().includes('nan')),
-		).toBe(true)
+		expect(lineResult.worksheet.refusals.map((refusal) => refusal.cause)).toEqual(['value'])
 		rater.destroy()
 	})
 
@@ -535,7 +541,7 @@ describe('Rater — finite guarantees', () => {
 		}
 		expect(result.success).toBe(false)
 		expect(result.total).toBeUndefined()
-		expect(result.errors).toEqual(['The total is not a finite number'])
+		expect(result.refusals).toEqual([{ cause: 'value', actual: Number.POSITIVE_INFINITY }])
 		rater.destroy()
 	})
 })
@@ -741,7 +747,7 @@ describe('Rater — refusing what it cannot read', () => {
 		expect(result.lines[1]?.amount).toBe(5)
 		expect(result.total).toBeUndefined()
 		expect(result.faults).toEqual([{ reason: 'missing', path: 'points', expected: 'number' }])
-		expect(result.errors).toEqual(['points: missing; expected number'])
+		expect(result.refusals).toEqual([])
 		rater.destroy()
 	})
 
@@ -760,7 +766,7 @@ describe('Rater — refusing what it cannot read', () => {
 		rater.destroy()
 	})
 
-	it('an evidence row on an unread check reads unread', () => {
+	it('a check on a field the subject lacks reads unread', () => {
 		const gated = buildLineDefinition(
 			'gated',
 			'Gated',
@@ -773,7 +779,7 @@ describe('Rater — refusing what it cannot read', () => {
 		const rater = createRater()
 		const result = rater.rate([gated], {})
 		expect(result.success).toBe(false)
-		const row = result.lines[0]?.worksheet.groups[0]?.factors[0]?.evidence[0]
+		const row = result.lines[0]?.worksheet.groups[0]?.factors[0]?.checks[0]
 		expect(row?.state).toBe('unread')
 		rater.destroy()
 	})
@@ -875,7 +881,7 @@ describe('Rater — the door', () => {
 		expect(result.success).toBe(false)
 		expect(result.lines).toEqual([])
 		expect(result.faults.map((fault) => fault.path)).toEqual([['points']])
-		expect(result.errors).toHaveLength(1)
+		expect(result.refusals).toEqual([])
 		rater.destroy()
 	})
 
@@ -1040,7 +1046,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		]),
 	)
 
-	it('a line that failed and said nothing still says so', () => {
+	it('a line that failed and said nothing is silent, on its worksheet and on the rating', () => {
 		const stub = createStubEngine<QuantitativeResult>({
 			reasoning: 'quantitative',
 			value: 5,
@@ -1048,7 +1054,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 			count: 0,
 			success: false,
 			trace: [],
-			errors: [],
+			refusals: [],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -1056,8 +1062,28 @@ describe('Rater — an injected engine it cannot trust', () => {
 		const rater = createRater({ engine: stub })
 		const result = rater.rate([line], createSubject())
 		expect(result.success).toBe(false)
-		expect(result.errors).toEqual(['line: The line failed and said nothing'])
+		expect(result.lines[0]?.worksheet.refusals).toEqual([{ cause: 'silent' }])
+		expect(result.refusals).toEqual([{ cause: 'silent', path: ['line'] }])
 		expect(result.total).toBeUndefined()
+		rater.destroy()
+	})
+
+	it('nests a refusal the engine already located under the line', () => {
+		const stub = createStubEngine<QuantitativeResult>({
+			reasoning: 'quantitative',
+			value: 5,
+			groups: [],
+			count: 0,
+			success: false,
+			trace: [],
+			refusals: [{ cause: 'required', path: ['inner'], factor: 'f' }],
+			faults: [],
+			repairs: [],
+			defaulted: [],
+		})
+		const rater = createRater({ engine: stub })
+		const result = rater.rate([line], createSubject())
+		expect(result.refusals).toEqual([{ cause: 'required', path: ['line', 'inner'], factor: 'f' }])
 		rater.destroy()
 	})
 
@@ -1066,7 +1092,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		['undefined', undefined],
 		['a string', 'no'],
 		['an empty record', {}],
-	])('an engine answering %s refuses with a line error, never a TypeError', (_name, answer) => {
+	])('an engine answering %s refuses as malformed, never a TypeError', (_name, answer) => {
 		const engine = invokeUnchecked<ReturnType<typeof createStubEngine>>(
 			undefined,
 			createStubEngine,
@@ -1076,23 +1102,19 @@ describe('Rater — an injected engine it cannot trust', () => {
 		const result = rater.rate([line], createSubject())
 		expect(result.success).toBe(false)
 		expect(result.total).toBeUndefined()
-		expect(result.errors).toEqual(['line: Expected quantitative result, got something else'])
+		expect(result.refusals).toEqual([{ cause: 'malformed', path: ['line'] }])
 		rater.destroy()
 	})
 
-	it.each<[string, Record<string, unknown>, string]>([
-		['beside errors', { errors: ['x'] }, 'line: x'],
+	it.each<[string, Record<string, unknown>, readonly string[]]>([
+		['beside a refusal', { refusals: [{ cause: 'required' }] }, ['required', 'malformed']],
 		[
 			'beside a fault',
 			{ faults: [{ reason: 'missing', path: 'a', expected: 'number' }] },
-			'a: missing; expected number',
+			['malformed'],
 		],
-		[
-			'on a value that is no number',
-			{ value: Number.NaN },
-			'line: The line succeeded beside a fault or no value',
-		],
-	])('an engine claiming success %s refuses', (_name, overrides, message) => {
+		['on a value that is no number', { value: Number.NaN }, ['malformed']],
+	])('an engine claiming success %s fails closed as malformed', (_name, overrides, causes) => {
 		const stub = createStubEngine<QuantitativeResult>({
 			reasoning: 'quantitative',
 			value: 5,
@@ -1100,7 +1122,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 			count: 0,
 			success: true,
 			trace: [],
-			errors: [],
+			refusals: [],
 			faults: [],
 			repairs: [],
 			defaulted: [],
@@ -1110,7 +1132,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		const result = rater.rate([line], createSubject())
 		expect(result.success).toBe(false)
 		expect(result.total).toBeUndefined()
-		expect(result.errors).toContain(message)
+		expect(result.refusals.map((refusal) => refusal.cause)).toEqual(causes)
 		expect(Object.hasOwn(result.lines[0] ?? {}, 'amount')).toBe(false)
 		rater.destroy()
 	})
@@ -1121,20 +1143,5 @@ describe('Rater — an injected engine it cannot trust', () => {
 		expect(result.success).toBe(false)
 		expect(result.total).toBeUndefined()
 		rater.destroy()
-	})
-})
-
-describe('Rater — a label it was given', () => {
-	it.each(['constructor', 'toString', 'valueOf', '__proto__'])(
-		'a field named %s takes no label from the prototype',
-		(field) => {
-			const evidence = buildEvidence(createCheck(field, 'above', 1), 2, 'met', {})
-			expect(Object.hasOwn(evidence, 'label')).toBe(false)
-		},
-	)
-
-	it('a label the caller gave still applies', () => {
-		const evidence = buildEvidence(createCheck('age', 'above', 1), 2, 'met', { age: 'Age' })
-		expect(evidence.label).toBe('Age')
 	})
 })
