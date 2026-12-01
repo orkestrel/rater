@@ -20,11 +20,13 @@ import type {
 import type {
 	LineDefinition,
 	LineResult,
+	RaterInterface,
 	RatingDefinition,
 	RatingResult,
 	TotalHandler,
 	Worksheet,
 } from '@src/core'
+import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
 import { createEmitter } from '@orkestrel/emitter'
 import { createContract, isArray, isRecord, numberShape, objectShape } from '@orkestrel/contract'
 import {
@@ -66,8 +68,10 @@ import {
 	isStep,
 	isWorksheet,
 	isLineResult,
+	isRaterError,
+	settleResult,
 } from '@src/core'
-import { createRecorder, invokeUnchecked, requireValue } from '@orkestrel/test'
+import { captureError, createRecorder, invokeUnchecked, requireValue } from '@orkestrel/test'
 
 // ---------------------------------------------------------------------------
 // General primitives
@@ -693,4 +697,409 @@ export function runRaterFixtures(): readonly RaterRun[] {
 	]
 	failing.destroy()
 	return runs
+}
+
+/** Lists the door admission values modeled by the rating matrix. */
+export const RATING_DOOR_VALUES = ['admitted', 'refused'] as const
+
+/** Lists the line success states modeled by the rating matrix. */
+export const RATING_LINE_SUCCESSES = ['settled', 'refused', 'absent'] as const
+
+/** Lists the line id uniqueness classifications modeled by the rating matrix. */
+export const RATING_LINE_IDS = ['unique', 'repeated', 'absent'] as const
+
+/** Lists the total finiteness states modeled by the rating matrix. */
+export const RATING_TOTAL_FINITES = ['finite', 'overflow', 'absent'] as const
+
+/** Lists the answer shape validities modeled by the settlement matrix. */
+export const SETTLEMENT_ANSWER_SHAPES = ['valid', 'invalid'] as const
+
+/** Lists the claimed success values modeled by the settlement matrix. */
+export const SETTLEMENT_CLAIMED_SUCCESSES = ['yes', 'no'] as const
+
+/** Lists the named cause flags modeled by the settlement matrix. */
+export const SETTLEMENT_NAMED_CAUSES = ['yes', 'no'] as const
+
+/** Lists the part completeness states modeled by the settlement matrix. */
+export const SETTLEMENT_PARTS_COMPLETES = ['complete', 'missing'] as const
+
+/** Lists the value finiteness states modeled by the settlement matrix. */
+export const SETTLEMENT_VALUE_FINITES = ['finite', 'nonFinite'] as const
+
+/** Lists the lifecycle states of a `Rater` instance. */
+export const RATER_LIFECYCLE_STATES = ['active', 'destroyed'] as const
+
+/** Lists the lifecycle events (methods) of a `Rater` instance. */
+export const RATER_LIFECYCLE_EVENTS = ['rate', 'destroy'] as const
+
+/** Represents one `Rater` lifecycle state. */
+export type RaterLifecycleState = (typeof RATER_LIFECYCLE_STATES)[number]
+
+/** Represents one `Rater` lifecycle event. */
+export type RaterLifecycleEvent = (typeof RATER_LIFECYCLE_EVENTS)[number]
+
+/** Carries the live `Rater` entity and recorded outcomes for a lifecycle scenario. */
+export interface RaterLifecycleContext {
+	readonly rater: RaterInterface
+	readonly lines: readonly LineDefinition[]
+	readonly outcomes: string[]
+}
+
+/** Projects a live `RatingResult` into the rating matrix outcome keys. */
+export function observeRatingCase(result: RatingResult): MatrixSubject {
+	return {
+		success: result.success ? 'yes' : 'no',
+		hasTotal: result.total === undefined ? 'no' : 'yes',
+		ratedLines: result.lines.length > 0 ? 'present' : 'absent',
+	}
+}
+
+/** Drives every rating matrix scenario through a real `Rater` and returns `MatrixCase` rows. */
+export function buildRatingMatrixCases(): readonly MatrixCase[] {
+	const rater = createRater()
+	const undefinedTotalRater = createRater({ total: () => undefined })
+	try {
+		const doorDefinition = buildRatingDefinition('door', 'Door', [createLine('ok', 10)], {
+			shape: objectShape({ age: numberShape() }),
+		})
+		return [
+			{
+				label: 'door refused',
+				subject: {
+					door: 'refused',
+					lineSuccess: 'absent',
+					lineIds: 'absent',
+					totalFinite: 'absent',
+				},
+				observed: observeRatingCase(rater.rate(doorDefinition, { age: 'bad' })),
+			},
+			{
+				label: 'empty lines',
+				subject: {
+					door: 'admitted',
+					lineSuccess: 'absent',
+					lineIds: 'absent',
+					totalFinite: 'absent',
+				},
+				observed: observeRatingCase(rater.rate([], createSubject())),
+			},
+			{
+				label: 'settled unique finite',
+				subject: {
+					door: 'admitted',
+					lineSuccess: 'settled',
+					lineIds: 'unique',
+					totalFinite: 'finite',
+				},
+				observed: observeRatingCase(
+					rater.rate([createLine('a', 10), createLine('b', 20)], createSubject()),
+				),
+			},
+			{
+				label: 'settled unique undefined total',
+				subject: {
+					door: 'admitted',
+					lineSuccess: 'settled',
+					lineIds: 'unique',
+					totalFinite: 'absent',
+				},
+				observed: observeRatingCase(
+					undefinedTotalRater.rate([createLine('a', 10)], createSubject()),
+				),
+			},
+			{
+				label: 'settled unique overflow total',
+				subject: {
+					door: 'admitted',
+					lineSuccess: 'settled',
+					lineIds: 'unique',
+					totalFinite: 'overflow',
+				},
+				observed: observeRatingCase(
+					rater.rate([createLargeLine('a'), createLargeLine('b')], createSubject()),
+				),
+			},
+			{
+				label: 'settled repeated lines',
+				subject: {
+					door: 'admitted',
+					lineSuccess: 'settled',
+					lineIds: 'repeated',
+					totalFinite: 'absent',
+				},
+				observed: observeRatingCase(
+					rater.rate([createLine('dup', 10), createLine('dup', 20)], createSubject()),
+				),
+			},
+			{
+				label: 'refused unique line',
+				subject: {
+					door: 'admitted',
+					lineSuccess: 'refused',
+					lineIds: 'unique',
+					totalFinite: 'absent',
+				},
+				observed: observeRatingCase(
+					rater.rate([createLine('ok', 10), createLookupFailureLine('bad')], { region: 'north' }),
+				),
+			},
+			{
+				label: 'refused repeated lines',
+				subject: {
+					door: 'admitted',
+					lineSuccess: 'refused',
+					lineIds: 'repeated',
+					totalFinite: 'absent',
+				},
+				observed: observeRatingCase(
+					rater.rate([createLookupFailureLine('dup'), createLine('dup', 10)], { region: 'north' }),
+				),
+			},
+		]
+	} finally {
+		rater.destroy()
+		undefinedTotalRater.destroy()
+	}
+}
+
+/** Projects a `settleResult` output into the settlement matrix outcome keys. */
+export function observeSettlementCase(result: QuantitativeResult): MatrixSubject {
+	const causes = result.refusals.map((refusal) => refusal.cause)
+	const refusalKind = result.success
+		? 'absent'
+		: causes.includes('malformed')
+			? 'malformed'
+			: causes.includes('silent')
+				? 'silent'
+				: 'named'
+	return {
+		settledSuccess: result.success ? 'yes' : 'no',
+		refusalKind,
+	}
+}
+
+/** Drives every settlement matrix rule through `settleResult` and returns `MatrixCase` rows. */
+export function buildSettlementMatrixCases(): readonly MatrixCase[] {
+	const definition = createStaticRate('rate', 17)
+	return [
+		{
+			label: 'invalid shape',
+			subject: {
+				answerShape: 'invalid',
+				claimedSuccess: 'no',
+				namedCause: 'no',
+				partsComplete: 'missing',
+				valueFinite: 'nonFinite',
+			},
+			observed: observeSettlementCase(settleResult({ reasoning: 'logical' }, definition)),
+		},
+		{
+			label: 'failed with named refusal',
+			subject: {
+				answerShape: 'valid',
+				claimedSuccess: 'no',
+				namedCause: 'yes',
+				partsComplete: 'missing',
+				valueFinite: 'finite',
+			},
+			observed: observeSettlementCase(
+				settleResult(
+					createQuantitativeResult({ success: false, refusals: [{ cause: 'required' }] }),
+					definition,
+				),
+			),
+		},
+		{
+			label: 'failed silently',
+			subject: {
+				answerShape: 'valid',
+				claimedSuccess: 'no',
+				namedCause: 'no',
+				partsComplete: 'missing',
+				valueFinite: 'finite',
+			},
+			observed: observeSettlementCase(
+				settleResult(createQuantitativeResult({ success: false }), definition),
+			),
+		},
+		{
+			label: 'claimed success with refusal',
+			subject: {
+				answerShape: 'valid',
+				claimedSuccess: 'yes',
+				namedCause: 'yes',
+				partsComplete: 'complete',
+				valueFinite: 'finite',
+			},
+			observed: observeSettlementCase(
+				settleResult(
+					createAnsweredResult({ success: true, refusals: [{ cause: 'required' }] }),
+					definition,
+				),
+			),
+		},
+		{
+			label: 'claimed success with missing group',
+			subject: {
+				answerShape: 'valid',
+				claimedSuccess: 'yes',
+				namedCause: 'no',
+				partsComplete: 'missing',
+				valueFinite: 'finite',
+			},
+			observed: observeSettlementCase(
+				settleResult(createAnsweredResult({ success: true, groups: [] }), definition),
+			),
+		},
+		{
+			label: 'claimed success with non-finite value',
+			subject: {
+				answerShape: 'valid',
+				claimedSuccess: 'yes',
+				namedCause: 'no',
+				partsComplete: 'complete',
+				valueFinite: 'nonFinite',
+			},
+			observed: observeSettlementCase(
+				settleResult(createAnsweredResult({ success: true, value: Number.NaN }), definition),
+			),
+		},
+		{
+			label: 'settled complete finite',
+			subject: {
+				answerShape: 'valid',
+				claimedSuccess: 'yes',
+				namedCause: 'no',
+				partsComplete: 'complete',
+				valueFinite: 'finite',
+			},
+			observed: observeSettlementCase(settleResult(createAnsweredResult(), definition)),
+		},
+	]
+}
+
+/** Creates a fresh `Rater` context for lifecycle state-scenario execution. */
+export function createRaterLifecycleContext(): RaterLifecycleContext {
+	return {
+		rater: createRater(),
+		lines: [createLine('base', 10)],
+		outcomes: [],
+	}
+}
+
+function driveRaterLifecycleEvent(
+	context: RaterLifecycleContext,
+	event: RaterLifecycleEvent,
+): string {
+	if (event === 'destroy') {
+		context.rater.destroy()
+		return 'destroyed'
+	}
+	const thrown = captureError(() => context.rater.rate(context.lines, createSubject()))
+	if (thrown !== undefined) {
+		if (isRaterError(thrown) && thrown.code === 'DESTROYED') return 'refused'
+		throw thrown
+	}
+	return 'result'
+}
+
+/** Observes one `(from, event)` pair against a fresh real `Rater` instance. */
+export function observeRaterLifecycleOutcome(
+	from: RaterLifecycleState,
+	event: RaterLifecycleEvent,
+): Readonly<{ to: RaterLifecycleState; outcome: string }> {
+	const context = createRaterLifecycleContext()
+	if (from === 'destroyed') context.rater.destroy()
+	const outcome = driveRaterLifecycleEvent(context, event)
+	const postRefusal = captureError(() => context.rater.rate(context.lines, createSubject()))
+	const to: RaterLifecycleState =
+		event === 'destroy' || isRaterError(postRefusal) ? 'destroyed' : 'active'
+	context.rater.destroy()
+	return { to, outcome }
+}
+
+/** Drives every `(from, event)` lifecycle pair through real `Rater` calls and returns `MatrixCase` rows. */
+export function buildRaterLifecycleCases(): readonly MatrixCase[] {
+	return RATER_LIFECYCLE_STATES.flatMap((from) =>
+		RATER_LIFECYCLE_EVENTS.map((event) => ({
+			label: `${from} -> ${event}`,
+			subject: { from, event },
+			observed: observeRaterLifecycleOutcome(from, event),
+		})),
+	)
+}
+
+/** Builds sequential `StateScenario` transitions proving the `Rater` lifecycle statechart. */
+export function buildRaterLifecycleScenarios(): ReadonlyArray<
+	StateScenario<RaterLifecycleState, RaterLifecycleEvent, RaterLifecycleContext>
+> {
+	return [
+		{
+			transition: { name: 'active rate stays active', from: 'active', event: 'rate', to: 'active' },
+			arrange: () => {},
+			act: (context) => {
+				context.outcomes.push(driveRaterLifecycleEvent(context, 'rate'))
+			},
+			assert: (context) => {
+				const last = context.outcomes.at(-1)
+				if (last !== 'result') throw new Error(`Expected result, got ${String(last)}`)
+				if (context.rater.emitter.destroyed) throw new Error('Expected emitter alive while active')
+			},
+		},
+		{
+			transition: {
+				name: 'active destroy enters destroyed',
+				from: 'active',
+				event: 'destroy',
+				to: 'destroyed',
+			},
+			arrange: () => {},
+			act: (context) => {
+				context.outcomes.push(driveRaterLifecycleEvent(context, 'destroy'))
+			},
+			assert: (context) => {
+				const last = context.outcomes.at(-1)
+				if (last !== 'destroyed') throw new Error(`Expected destroyed, got ${String(last)}`)
+				if (!context.rater.emitter.destroyed) throw new Error('Expected emitter destroyed')
+			},
+		},
+		{
+			transition: {
+				name: 'destroyed rate refuses and stays destroyed',
+				from: 'destroyed',
+				event: 'rate',
+				to: 'destroyed',
+			},
+			arrange: (context) => {
+				context.rater.destroy()
+			},
+			act: (context) => {
+				context.outcomes.push(driveRaterLifecycleEvent(context, 'rate'))
+			},
+			assert: (context) => {
+				const last = context.outcomes.at(-1)
+				if (last !== 'refused') throw new Error(`Expected refused, got ${String(last)}`)
+				if (!context.rater.emitter.destroyed) throw new Error('Expected emitter destroyed')
+			},
+		},
+		{
+			transition: {
+				name: 'destroyed destroy stays destroyed idempotently',
+				from: 'destroyed',
+				event: 'destroy',
+				to: 'destroyed',
+			},
+			arrange: (context) => {
+				context.rater.destroy()
+			},
+			act: (context) => {
+				context.outcomes.push(driveRaterLifecycleEvent(context, 'destroy'))
+			},
+			assert: (context) => {
+				const last = context.outcomes.at(-1)
+				if (last !== 'destroyed') throw new Error(`Expected destroyed, got ${String(last)}`)
+				if (!context.rater.emitter.destroyed) throw new Error('Expected emitter destroyed')
+			},
+		},
+	]
 }

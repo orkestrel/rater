@@ -85,7 +85,7 @@ describe('Rater — line selection', () => {
 })
 
 describe('Rater — result shape', () => {
-	it('LineResult carries exactly id, name, worksheet — amount only on a successful worksheet', () => {
+	it('carries id, name, worksheet, and amount only on a successful worksheet in LineResult', () => {
 		const rater = createRater()
 		const result = rater.rate(
 			[createLine('ok', 10), createLookupFailureLine('bad')],
@@ -99,7 +99,7 @@ describe('Rater — result shape', () => {
 		rater.destroy()
 	})
 
-	it('RatingResult carries exactly its channels — total only when defined', () => {
+	it('carries its channels and total only when defined in RatingResult', () => {
 		const rater = createRater()
 		const withTotal = rater.rate([createLine('a', 10)], createSubject())
 		const withoutTotal = rater.rate(
@@ -126,7 +126,7 @@ describe('Rater — result shape', () => {
 		rater.destroy()
 	})
 
-	it('the barrel exposes none of the removed program-era symbols', () => {
+	it('exposes none of the removed program-era symbols from the barrel', () => {
 		const removed = [
 			'buildEvidence',
 			'buildEvidenceRows',
@@ -196,7 +196,7 @@ describe('Rater — quantitative-only dispatch', () => {
 		engine.destroy()
 	})
 
-	it('a self-owned rater rates correctly though no logical reasoner exists anywhere in the process', () => {
+	it('rates with a self-owned rater when no logical reasoner exists anywhere in the process', () => {
 		const rater = createRater()
 		const result = rater.rate([createLine('a', 10)], createSubject())
 		expect(result.success).toBe(true)
@@ -206,7 +206,7 @@ describe('Rater — quantitative-only dispatch', () => {
 })
 
 describe('Rater — rating failures', () => {
-	it('a missing lookup key with no fallback on a required factor fails the line and the rating', () => {
+	it('fails the line and rating on a missing lookup key with no fallback on a required factor', () => {
 		const rater = createRater()
 		const result = rater.rate([createLookupFailureLine('line')], createSubject({ region: 'north' }))
 		const line = result.lines[0]
@@ -219,7 +219,7 @@ describe('Rater — rating failures', () => {
 		rater.destroy()
 	})
 
-	it('a failed required check factor fails the line and the rating', () => {
+	it('fails the line and rating on a failed required check factor', () => {
 		const rater = createRater()
 		const result = rater.rate([createCheckFailureLine('line')], createSubject({ age: 25 }))
 		const line = result.lines[0]
@@ -245,7 +245,7 @@ describe('Rater — totals', () => {
 		rater.destroy()
 	})
 
-	it('total is undefined when every line fails', () => {
+	it('leaves total undefined when every line fails', () => {
 		const rater = createRater()
 		const result = rater.rate(
 			[createLookupFailureLine('bad1'), createCheckFailureLine('bad2')],
@@ -256,7 +256,7 @@ describe('Rater — totals', () => {
 		rater.destroy()
 	})
 
-	it('a custom total handler overrides the default and receives the rated lines', () => {
+	it('overrides the default total with a custom total handler receiving rated lines', () => {
 		const recorder = createTotalRecorder(999)
 		const rater = createRater({ total: recorder.handler })
 		const result = rater.rate([createLine('a', 10)], createSubject())
@@ -266,7 +266,7 @@ describe('Rater — totals', () => {
 		rater.destroy()
 	})
 
-	it('an empty line list rates successfully with an undefined total', () => {
+	it('rates an empty line list successfully with an undefined total', () => {
 		const rater = createRater()
 		const result = rater.rate([], createSubject())
 		expect(result).toEqual({
@@ -297,13 +297,13 @@ describe('Rater — immutability', () => {
 })
 
 describe('Rater — engine ownership and destroy', () => {
-	it('destroy is idempotent', () => {
+	it('ignores repeated destroy calls idempotently', () => {
 		const rater = createRater()
 		rater.destroy()
 		expect(() => rater.destroy()).not.toThrow()
 	})
 
-	it('rate after destroy throws DESTROYED', () => {
+	it('throws DESTROYED when rate is called after destroy', () => {
 		const rater = createRater()
 		rater.destroy()
 		const error = captureError(() => rater.rate([], createSubject()))
@@ -311,7 +311,7 @@ describe('Rater — engine ownership and destroy', () => {
 		expect(error.code).toBe('DESTROYED')
 	})
 
-	it('an injected engine survives the rater that used it being destroyed', () => {
+	it('keeps an injected engine alive after the rater is destroyed', () => {
 		const engine = createEngine()
 		const rater = createRater({ engine })
 		rater.destroy()
@@ -320,7 +320,7 @@ describe('Rater — engine ownership and destroy', () => {
 		engine.destroy()
 	})
 
-	it('a self-owned rater leaves no way to rate once destroyed', () => {
+	it('leaves no way to rate with a self-owned rater once destroyed', () => {
 		const rater = createRater()
 		rater.destroy()
 		const error = captureError(() => rater.rate([createLine('a', 10)], createSubject()))
@@ -328,7 +328,7 @@ describe('Rater — engine ownership and destroy', () => {
 		expect(error.code).toBe('DESTROYED')
 	})
 
-	it('construction hooks receive the rate event exactly once before destroy tears the emitter down', () => {
+	it('delivers rate to construction hooks once before destroy tears down the emitter', () => {
 		const recorder = createRecorder<RaterEventMap['rate']>()
 		const rater = createRater({ on: { rate: recorder.handler } })
 		rater.rate([createLine('a', 10)], createSubject())
@@ -337,7 +337,7 @@ describe('Rater — engine ownership and destroy', () => {
 		expect(recorder.count).toBe(1)
 	})
 
-	it('the emitter getter remains accessible after destroy, though the underlying emitter is destroyed', () => {
+	it('keeps the emitter getter accessible after destroy while the underlying emitter is destroyed', () => {
 		const rater = createRater()
 		rater.destroy()
 		const emitter = rater.emitter
@@ -346,7 +346,7 @@ describe('Rater — engine ownership and destroy', () => {
 })
 
 describe('Rater — rate overloads', () => {
-	it('the array-of-lines and rating-definition overloads produce equal results for equal lines', () => {
+	it('produces equal results for array-of-lines and rating-definition overloads', () => {
 		const lines = [createLine('a', 10), createLine('b', 20)]
 		const definition = buildRatingDefinition('r', 'R', lines)
 		const subject = createSubject()
@@ -464,7 +464,7 @@ describe('Rater — defensive engine contract', () => {
 })
 
 describe('Rater — finite guarantees', () => {
-	it('a successful rating never yields a non-finite amount', () => {
+	it('never yields a non-finite amount on a successful rating', () => {
 		const line = buildLineDefinition(
 			'line',
 			'Line',
@@ -485,7 +485,7 @@ describe('Rater — finite guarantees', () => {
 		rater.destroy()
 	})
 
-	it('NaN is visible in the worksheet but never in an amount', () => {
+	it('surfaces NaN in the worksheet while omitting amount', () => {
 		const line = buildLineDefinition(
 			'line',
 			'Line',
@@ -511,7 +511,7 @@ describe('Rater — finite guarantees', () => {
 		rater.destroy()
 	})
 
-	it('a total that overflows across finite lines refuses, and keeps its lines', () => {
+	it('refuses a total that overflows across finite lines while keeping its lines', () => {
 		// precision: 0 keeps roundTo's Math.round(value * 10 ** 0) finite for
 		// MAX_VALUE, so each line succeeds and the overflow happens only when
 		// rater sums the two MAX_VALUE amounts together.
@@ -551,7 +551,7 @@ describe('Rater — finite guarantees', () => {
 })
 
 describe('Rater — duplicates and scale', () => {
-	it('a line id an earlier line holds refuses the rating and names the line, and every line is still rated', () => {
+	it('refuses a repeated line id and names the line while still rating every line', () => {
 		const lines = [
 			createLine('x', 10),
 			createLine('y', 1),
@@ -571,7 +571,7 @@ describe('Rater — duplicates and scale', () => {
 		rater.destroy()
 	})
 
-	it('a refusal of a repeated line says which line refused beside the repeat', () => {
+	it('reports both the line refusal and the duplicate refusal on a repeated line', () => {
 		const lines = [createLookupFailureLine('dup'), createLine('dup', 1)]
 		const rater = createRater()
 		const result = rater.rate(lines, createSubject({ region: 'north' }))
@@ -613,7 +613,7 @@ describe('Rater — error isolation', () => {
 })
 
 describe('Rater — hostile subject', () => {
-	it('(pin) a subject with a __proto__ key neither pollutes nor breaks rating', () => {
+	it('rates a subject carrying a __proto__ key without polluting or failing', () => {
 		const subject: unknown = JSON.parse('{"__proto__": {"polluted": true}, "amount": 5}')
 		if (!isRecord(subject)) throw new Error('expected a record subject')
 		const line = buildLineDefinition(
@@ -633,7 +633,7 @@ describe('Rater — hostile subject', () => {
 })
 
 describe('Rater — aggregation edges', () => {
-	it('an empty-groups definition refuses before it rates', () => {
+	it('refuses an empty-groups definition before rating', () => {
 		const line = buildLineDefinition(
 			'line',
 			'Line',
@@ -646,7 +646,7 @@ describe('Rater — aggregation edges', () => {
 		rater.destroy()
 	})
 
-	it('a zero-total-weight average has no answer, and the line fails', () => {
+	it('fails the line on a zero-total-weight average', () => {
 		const line = buildLineDefinition(
 			'line',
 			'Line',
@@ -697,7 +697,7 @@ describe('Rater — errors table', () => {
 })
 
 describe('Rater — precision', () => {
-	it('precision override rounds the amount and surfaces worksheet.precision', () => {
+	it('rounds the amount and surfaces worksheet.precision when precision is set', () => {
 		const line = buildLineDefinition(
 			'line',
 			'Line',
@@ -722,7 +722,7 @@ describe('Rater — precision', () => {
 		rater.destroy()
 	})
 
-	it('(pin) definition rounding kills float drift while the group value keeps it', () => {
+	it('rounds float drift at the definition level while keeping group values exact', () => {
 		const line = buildLineDefinition(
 			'line',
 			'Line',
@@ -764,7 +764,7 @@ describe('Rater — refusing what it cannot read', () => {
 		]),
 	)
 
-	it('a line missing its field has no amount, names the field, and leaves no total', () => {
+	it('omits amount and total while naming the missing field when a field is absent', () => {
 		const rater = createRater()
 		const result = rater.rate([field, fixed], {})
 		expect(result.success).toBe(false)
@@ -776,7 +776,7 @@ describe('Rater — refusing what it cannot read', () => {
 		rater.destroy()
 	})
 
-	it('a total handler never sees a line that refused', () => {
+	it('never invokes the total handler when any line refused', () => {
 		const calls = createRecorder<[readonly LineResult[]]>()
 		const rater = createRater({
 			total: (lines) => {
@@ -791,7 +791,7 @@ describe('Rater — refusing what it cannot read', () => {
 		rater.destroy()
 	})
 
-	it('a check on a field the subject lacks reads unread', () => {
+	it('marks a check unread when the subject lacks its field', () => {
 		const gated = buildLineDefinition(
 			'gated',
 			'Gated',
@@ -809,7 +809,7 @@ describe('Rater — refusing what it cannot read', () => {
 		rater.destroy()
 	})
 
-	it('a factor settled as unapplied is an answer: base plus the identity', () => {
+	it('resolves an unapplied factor to the aggregation identity without failing', () => {
 		const gated = buildLineDefinition(
 			'gated',
 			'Gated',
@@ -832,7 +832,7 @@ describe('Rater — refusing what it cannot read', () => {
 		rater.destroy()
 	})
 
-	it('an invalid line definition reaches the caller as DEFINITION', () => {
+	it('throws DEFINITION for an invalid line definition', () => {
 		const empty = buildLineDefinition(
 			'empty',
 			'Empty',
@@ -859,7 +859,7 @@ describe('Rater — the door', () => {
 	})
 	const definition = buildRatingDefinition('r', 'R', [line], { shape })
 
-	it('a subject the shape refuses rates no line', () => {
+	it('rates no line when the definition shape refuses the subject', () => {
 		const rater = createRater()
 		const result = rater.rate(definition, { points: 1, pointz: 2 })
 		expect(result.success).toBe(false)
@@ -869,7 +869,7 @@ describe('Rater — the door', () => {
 		rater.destroy()
 	})
 
-	it('a repair and a fill reach the lines and are reported', () => {
+	it('forwards door repairs and defaults to lines and reports them', () => {
 		const rater = createRater()
 		const result = rater.rate(definition, { points: '7' })
 		expect(result.total).toBe(7)
@@ -878,7 +878,7 @@ describe('Rater — the door', () => {
 		rater.destroy()
 	})
 
-	it('a default a line reads reaches the line', () => {
+	it('passes a door-filled default value to the line', () => {
 		const rater = createRater()
 		const reading = buildRatingDefinition(
 			'r',
@@ -900,7 +900,7 @@ describe('Rater — the door', () => {
 		rater.destroy()
 	})
 
-	it('a value the door refuses leaves no lines, and its fault is what is reported', () => {
+	it('leaves no lines and reports the fault when the door refuses a value', () => {
 		const rater = createRater()
 		const result = rater.rate(definition, { points: 'seven' })
 		expect(result.success).toBe(false)
@@ -910,7 +910,7 @@ describe('Rater — the door', () => {
 		rater.destroy()
 	})
 
-	it('a shape that misses what a line reads refuses as DEFINITION', () => {
+	it('throws DEFINITION when a shape omits a field a line reads', () => {
 		const rater = createRater()
 		const typo = buildRatingDefinition('r', 'R', [line], {
 			shape: objectShape({ pointz: numberShape() }),
@@ -920,7 +920,7 @@ describe('Rater — the door', () => {
 		rater.destroy()
 	})
 
-	it('a shape that cannot stand refuses as DEFINITION', () => {
+	it('throws DEFINITION when the definition shape cannot stand', () => {
 		const rater = createRater()
 		const unstood = buildRatingDefinition('r', 'R', [line], {
 			shape: objectShape({ points: numberShape(), code: stringShape({ pattern: /x/ }) }),
@@ -930,7 +930,7 @@ describe('Rater — the door', () => {
 		rater.destroy()
 	})
 
-	it("what a line's own door repairs and fills is reported on the worksheet and the rating", () => {
+	it("reports a line's own door repairs and defaults on both worksheet and rating", () => {
 		const rater = createRater()
 		const owned = buildLineDefinition(
 			'line',
@@ -956,7 +956,7 @@ describe('Rater — the door', () => {
 		rater.destroy()
 	})
 
-	it('a repair two lines share is reported once', () => {
+	it('reports a repair shared by two lines once', () => {
 		const rater = createRater()
 		const owned = createQuantitativeDefinition(
 			'line',
@@ -973,7 +973,7 @@ describe('Rater — the door', () => {
 		rater.destroy()
 	})
 
-	it('the rate event carries what was rated', () => {
+	it('carries what was rated on the rate event', () => {
 		const events = createRecorder<RaterEventMap['rate']>()
 		const rater = createRater({ on: { rate: events.handler } })
 		rater.rate(definition, { points: '7' })
@@ -981,7 +981,7 @@ describe('Rater — the door', () => {
 		rater.destroy()
 	})
 
-	it('a plain line list has no door', () => {
+	it('runs a plain line list with no subject door', () => {
 		const rater = createRater()
 		expect(rater.rate([line], { points: 1, other: 2 }).total).toBe(1)
 		rater.destroy()
@@ -999,7 +999,7 @@ describe('Rater — published contracts', () => {
 		]),
 	)
 
-	it('what is admits, the guard admits including nested shapes', () => {
+	it('admits nested shapes through the guard whenever is admits them', () => {
 		for (const seed of Array.from({ length: 40 }, (_, index) => index + 1)) {
 			const generated = ratingDefinitionContract.generate(seededRandom(seed))
 			expect(ratingDefinitionContract.is(generated)).toBe(true)
@@ -1007,14 +1007,14 @@ describe('Rater — published contracts', () => {
 		}
 	})
 
-	it('a line carrying metadata crosses like any other', () => {
+	it('crosses a line carrying metadata like any other', () => {
 		const carrying = buildLineDefinition('line', 'Line', line.rate, { metadata: { x: 1 } })
 		const definition = buildRatingDefinition('r', 'R', [carrying])
 		expect(ratingDefinitionContract.is(definition)).toBe(true)
 		expect(isRatingDefinition(definition)).toBe(true)
 	})
 
-	it('a refused result and one with repairs cross as their projections', () => {
+	it('crosses a refused result and a repaired result as their projections', () => {
 		const rater = createRater()
 		const shape = objectShape({
 			points: numberShape(),
@@ -1037,7 +1037,7 @@ describe('Rater — published contracts', () => {
 		rater.destroy()
 	})
 
-	it('a definition crosses on is', () => {
+	it('crosses the contract on is for a rating definition', () => {
 		const definition = buildRatingDefinition('r', 'R', [line])
 		expect(ratingDefinitionContract.is(definition)).toBe(true)
 		expect(isRatingDefinition(definition)).toBe(true)
@@ -1052,7 +1052,7 @@ describe('Rater — published contracts', () => {
 		}
 	})
 
-	it('a result crosses as its projection, whatever the subject held', () => {
+	it('crosses the contract as its projection regardless of what the subject held', () => {
 		const rater = createRater()
 		for (const a of [undefined, 5, Number.NaN, 'x', 1n, { b: Number.NaN }]) {
 			const result = rater.rate([line], { a, points: 1 })
@@ -1071,7 +1071,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		]),
 	)
 
-	it('a line that failed and said nothing is silent, on its worksheet and on the rating', () => {
+	it('marks a failed line that named nothing as silent on its worksheet and rating', () => {
 		const stub = createStubEngine<QuantitativeResult>({
 			reasoning: 'quantitative',
 			value: 5,
@@ -1117,7 +1117,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		['undefined', undefined],
 		['a string', 'no'],
 		['an empty record', {}],
-	])('an engine answering %s refuses as malformed, never a TypeError', (_name, answer) => {
+	])('refuses an engine answering %s as malformed rather than TypeError', (_name, answer) => {
 		const engine = invokeUnchecked<ReturnType<typeof createStubEngine>>(
 			undefined,
 			createStubEngine,
@@ -1139,7 +1139,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 			['malformed'],
 		],
 		['on a value that is no number', { value: Number.NaN }, ['malformed']],
-	])('an engine claiming success %s fails closed as malformed', (_name, overrides, causes) => {
+	])('fails closed as malformed when an engine claims success %s', (_name, overrides, causes) => {
 		const stub = createStubEngine<QuantitativeResult>({
 			reasoning: 'quantitative',
 			value: 5,
@@ -1176,7 +1176,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		['a value that stops being a number', 'value', [17, Number.NaN]],
 		['groups that vanish', 'groups', [createAnsweredResult().groups, []]],
 	])(
-		'an engine answering %s is read once, so every member agrees with the verdict',
+		'reads an engine answer for %s once so every member agrees with the verdict',
 		(_name, member, values) => {
 			const answer = createLyingResult(createAnsweredResult(), member, values)
 			const rater = createRater({ engine: createStubEngine(answer) })
@@ -1191,7 +1191,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		},
 	)
 
-	it('a success that omits a group of the definition is malformed for that group', () => {
+	it('marks a success omitting a defined group as malformed for that group', () => {
 		const stub = createStubEngine(createAnsweredResult({ groups: [] }))
 		const rater = createRater({ engine: stub })
 		const result = rater.rate([createLine('answered', 5)], createSubject())
@@ -1213,7 +1213,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		rater.destroy()
 	})
 
-	it('a success that lists a group twice, the second contradicting the first, is malformed for that group', () => {
+	it('marks a success listing a group twice as malformed for that group', () => {
 		const answered = createAnsweredResult()
 		const [first] = answered.groups
 		if (first === undefined) throw new Error('expected a group')
@@ -1229,7 +1229,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		rater.destroy()
 	})
 
-	it('a success that omits an enabled factor is malformed for that factor and its group', () => {
+	it('marks a success omitting an enabled factor as malformed for that factor and group', () => {
 		const quote = buildLineDefinition('quote', 'Quote', createQuoteRate())
 		const answer = createAnsweredResult({
 			groups: [
@@ -1250,7 +1250,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		rater.destroy()
 	})
 
-	it('a disabled group or factor the engine omits is no omission, and carries no value', () => {
+	it('accepts an omitted disabled group or factor and leaves its value undefined', () => {
 		const quote = buildLineDefinition(
 			'quote',
 			'Quote',
@@ -1275,7 +1275,7 @@ describe('Rater — an injected engine it cannot trust', () => {
 		rater.destroy()
 	})
 
-	it('a custom total of no finite number refuses', () => {
+	it('refuses a custom total that is not a finite number', () => {
 		const rater = createRater({ total: () => Number.NaN })
 		const result = rater.rate([line], createSubject())
 		expect(result.success).toBe(false)

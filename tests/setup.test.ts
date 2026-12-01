@@ -11,10 +11,16 @@ import { REASON_REFUSAL_CAUSES } from '@orkestrel/reason'
 import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
+	buildNestedMetadata,
 	buildRaterContractCases,
+	buildRaterLifecycleCases,
+	buildRaterLifecycleScenarios,
+	buildRatingMatrixCases,
+	buildSettlementMatrixCases,
 	collectStrings,
 	createAnsweredResult,
 	createLyingResult,
+	createRaterLifecycleContext,
 	hasNamedCause,
 	createCheckFailureLine,
 	createEngine,
@@ -36,6 +42,9 @@ import {
 	FailingEvaluator,
 	listCauses,
 	listUnowned,
+	observeRaterLifecycleOutcome,
+	observeRatingCase,
+	observeSettlementCase,
 	RATER_CAUSES,
 	RATER_VOCABULARY,
 	runRaterFixtures,
@@ -43,6 +52,7 @@ import {
 	selectRun,
 	StubEngine,
 } from './setup.js'
+import { createRater } from '@src/core'
 
 describe('setup — standing contract table', () => {
 	it('includes every definition and result object shape', () => {
@@ -358,5 +368,46 @@ describe('setup — the ownership proof', () => {
 		const evaluator = new FailingEvaluator()
 		expect(captureError(() => evaluator.evaluate())).toHaveProperty('message', EVALUATOR_FAILURE)
 		expect(captureError(() => evaluator.batch())).toHaveProperty('message', EVALUATOR_FAILURE)
+	})
+})
+
+describe('setup — nested metadata and matrix helpers', () => {
+	it('wraps a leaf in nested arrays to the requested depth', () => {
+		expect(buildNestedMetadata('leaf', 0)).toBe('leaf')
+		expect(buildNestedMetadata('leaf', 3)).toEqual([[['leaf']]])
+	})
+
+	it('observes rating, settlement, and lifecycle cases and builds scenario tables', () => {
+		const rater = createRater()
+		const result = rater.rate([createLine('a', 10)], createSubject())
+		rater.destroy()
+
+		expect(observeRatingCase(result)).toEqual({
+			success: 'yes',
+			hasTotal: 'yes',
+			ratedLines: 'present',
+		})
+		expect(buildRatingMatrixCases().length).toBeGreaterThanOrEqual(8)
+
+		expect(observeSettlementCase(createAnsweredResult())).toEqual({
+			settledSuccess: 'yes',
+			refusalKind: 'absent',
+		})
+		expect(buildSettlementMatrixCases()).toHaveLength(7)
+
+		const context = createRaterLifecycleContext()
+		expect(context.lines).toHaveLength(1)
+		context.rater.destroy()
+
+		expect(observeRaterLifecycleOutcome('active', 'rate')).toEqual({
+			to: 'active',
+			outcome: 'result',
+		})
+		expect(observeRaterLifecycleOutcome('destroyed', 'rate')).toEqual({
+			to: 'destroyed',
+			outcome: 'refused',
+		})
+		expect(buildRaterLifecycleCases()).toHaveLength(4)
+		expect(buildRaterLifecycleScenarios()).toHaveLength(4)
 	})
 })

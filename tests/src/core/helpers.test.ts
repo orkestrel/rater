@@ -293,14 +293,14 @@ describe('helpers — buildRatingDefinition', () => {
 })
 
 describe('helpers — validator round-trip', () => {
-	it('a built line definition satisfies isLineDefinition', () => {
+	it('satisfies isLineDefinition for a built line definition', () => {
 		const line = buildLineDefinition('line', 'Line', createLine('line', 10).rate, {
 			description: 'd',
 		})
 		expect(isLineDefinition(line)).toBe(true)
 	})
 
-	it('a built rating definition satisfies isRatingDefinition', () => {
+	it('satisfies isRatingDefinition for a built rating definition', () => {
 		const line = buildLineDefinition('line', 'Line', createLine('line', 10).rate)
 		const rating = buildRatingDefinition('r', 'R', [line], { description: 'd' })
 		expect(isRatingDefinition(rating)).toBe(true)

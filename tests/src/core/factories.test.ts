@@ -55,7 +55,7 @@ describe('factories — createRater', () => {
 })
 
 describe('factories — createRater destroy semantics', () => {
-	it('an owned engine is torn down on destroy — rate() afterwards throws DESTROYED', () => {
+	it('tears down an owned engine on destroy and throws DESTROYED on later rate calls', () => {
 		const rater = createRater()
 		rater.destroy()
 		const error = captureError(() => rater.rate([], createSubject()))
@@ -63,7 +63,7 @@ describe('factories — createRater destroy semantics', () => {
 		expect(error.code).toBe('DESTROYED')
 	})
 
-	it('an injected engine is not torn down on destroy — it keeps working directly', () => {
+	it('leaves an injected engine intact on destroy so it keeps working directly', () => {
 		const engine = createEngine()
 		const rater = createRater({ engine })
 		rater.destroy()

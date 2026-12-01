@@ -14,13 +14,13 @@ describe('rater — every string of a result is owned', () => {
 	const runs = runRaterFixtures()
 
 	it.each(runs)(
-		'$name: holds no string outside the definition, the subject, and the vocabularies',
+		'holds no string outside the definition, the subject, and vocabularies for $name',
 		(run) => {
 			expect(listUnowned(run)).toEqual([])
 		},
 	)
 
-	it.each(runs)('$name: fails exactly when a refusal or a fault says why', (run) => {
+	it.each(runs)('fails exactly when a refusal or fault says why for $name', (run) => {
 		const { result } = run
 		expect(result.success).toBe(result.refusals.length === 0 && result.faults.length === 0)
 		for (const { worksheet } of result.lines) {
