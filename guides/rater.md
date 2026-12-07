@@ -164,17 +164,17 @@ or extra members. `isRatingResult` is the borrowed-engine boundary: it and its n
 result guards reject arrays and check every published typed member without narrowing
 plain numbers, strings, or unknown values.
 
-| Name                 | Kind     | Signature                                       | Summary                                                                |
-| -------------------- | -------- | ----------------------------------------------- | ---------------------------------------------------------------------- |
-| `isWorksheetStage`   | const    | `Guard<WorksheetStage>`                         | Determines whether a value is a `WorksheetStage` literal.              |
-| `isLineDefinition`   | function | `(value: unknown) => value is LineDefinition`   | Determines whether a value is an exact `LineDefinition` record.        |
-| `isRatingDefinition` | function | `(value: unknown) => value is RatingDefinition` | Determines whether a value is an exact `RatingDefinition` record.      |
-| `isWorksheetFactor`  | function | `(value: unknown) => value is WorksheetFactor`  | Determines whether a value is an open `WorksheetFactor` result object. |
-| `isWorksheetGroup`   | function | `(value: unknown) => value is WorksheetGroup`   | Determines whether a value is an open `WorksheetGroup` result object.  |
-| `isStep`             | function | `(value: unknown) => value is Step`             | Determines whether a value is an open `Step` result object.            |
-| `isWorksheet`        | function | `(value: unknown) => value is Worksheet`        | Determines whether a value is an open `Worksheet` result object.       |
-| `isLineResult`       | function | `(value: unknown) => value is LineResult`       | Determines whether a value is an open `LineResult` object.             |
-| `isRatingResult`     | function | `(value: unknown) => value is RatingResult`     | Determines whether a value is an open `RatingResult` object.           |
+| Name                 | Kind     | Signature                                       | Summary                                                                                                    |
+| -------------------- | -------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `isWorksheetStage`   | const    | `Guard<WorksheetStage>`                         | Determines whether a value is a `WorksheetStage` literal.                                                  |
+| `isLineDefinition`   | function | `(value: unknown) => value is LineDefinition`   | Determines whether a value is an exact `LineDefinition` record with non-empty `id` and `name`.             |
+| `isRatingDefinition` | function | `(value: unknown) => value is RatingDefinition` | Determines whether a value is an exact `RatingDefinition` record with non-empty `id`, `name`, and `lines`. |
+| `isWorksheetFactor`  | function | `(value: unknown) => value is WorksheetFactor`  | Determines whether a value is an open `WorksheetFactor` result object.                                     |
+| `isWorksheetGroup`   | function | `(value: unknown) => value is WorksheetGroup`   | Determines whether a value is an open `WorksheetGroup` result object.                                      |
+| `isStep`             | function | `(value: unknown) => value is Step`             | Determines whether a value is an open `Step` result object.                                                |
+| `isWorksheet`        | function | `(value: unknown) => value is Worksheet`        | Determines whether a value is an open `Worksheet` result object.                                           |
+| `isLineResult`       | function | `(value: unknown) => value is LineResult`       | Determines whether a value is an open `LineResult` object.                                                 |
+| `isRatingResult`     | function | `(value: unknown) => value is RatingResult`     | Determines whether a value is an open `RatingResult` object.                                               |
 
 Each guard answers `true` for a value of its own shape:
 
@@ -187,14 +187,15 @@ import {
 } from '@orkestrel/reason'
 
 isWorksheetStage('group') // true
-isLineDefinition({
+const base = {
 	id: 'base',
 	name: 'Base Amount',
 	rate: createQuantitativeDefinition('base', 'Base', [
 		createFactorGroup('amount', 'sum', [createStaticFactor('flat', 100)]),
 	]),
-}) // true
-isRatingDefinition({ id: 'r1', name: 'Rating', lines: [] }) // true
+}
+isLineDefinition(base) // true
+isRatingDefinition({ id: 'r1', name: 'Rating', lines: [base] }) // true
 ```
 
 ### Helpers
@@ -332,16 +333,16 @@ rater.destroy()
 
 The definition and result as `ContractShape` values.
 
-| Name                    | Kind  | Signature       | Summary                                               |
-| ----------------------- | ----- | --------------- | ----------------------------------------------------- |
-| `ratingResultShape`     | const | `ContractShape` | Describes a `RatingResult` in its JSON projection.    |
-| `lineResultShape`       | const | `ContractShape` | Describes a `LineResult` in its JSON projection.      |
-| `worksheetShape`        | const | `ContractShape` | Describes a `Worksheet` in its JSON projection.       |
-| `worksheetStepShape`    | const | `ContractShape` | Describes a `Step` in its JSON projection.            |
-| `worksheetGroupShape`   | const | `ContractShape` | Describes a `WorksheetGroup` in its JSON projection.  |
-| `worksheetFactorShape`  | const | `ContractShape` | Describes a `WorksheetFactor` in its JSON projection. |
-| `ratingDefinitionShape` | const | `ContractShape` | Describes a `RatingDefinition`.                       |
-| `lineDefinitionShape`   | const | `ContractShape` | Describes a `LineDefinition`.                         |
+| Name                    | Kind  | Signature       | Summary                                                                  |
+| ----------------------- | ----- | --------------- | ------------------------------------------------------------------------ |
+| `ratingResultShape`     | const | `ContractShape` | Describes a `RatingResult` in its JSON projection.                       |
+| `lineResultShape`       | const | `ContractShape` | Describes a `LineResult` in its JSON projection.                         |
+| `worksheetShape`        | const | `ContractShape` | Describes a `Worksheet` in its JSON projection.                          |
+| `worksheetStepShape`    | const | `ContractShape` | Describes a `Step` in its JSON projection.                               |
+| `worksheetGroupShape`   | const | `ContractShape` | Describes a `WorksheetGroup` in its JSON projection.                     |
+| `worksheetFactorShape`  | const | `ContractShape` | Describes a `WorksheetFactor` in its JSON projection.                    |
+| `ratingDefinitionShape` | const | `ContractShape` | Describes a `RatingDefinition` with non-empty `id`, `name`, and `lines`. |
+| `lineDefinitionShape`   | const | `ContractShape` | Describes a `LineDefinition` with non-empty `id` and `name`.             |
 
 ### Contracts
 

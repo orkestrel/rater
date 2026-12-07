@@ -282,15 +282,14 @@ await new GuideCommand({
 		})
 
 		it('answers every Validators fence guard call with true', () => {
+			const base = {
+				id: 'base',
+				name: 'Base Amount',
+				rate: createQuantitativeDefinition('base', 'Base', []),
+			}
 			expect(isWorksheetStage('group')).toBe(true)
-			expect(
-				isLineDefinition({
-					id: 'base',
-					name: 'Base Amount',
-					rate: createQuantitativeDefinition('base', 'Base', []),
-				}),
-			).toBe(true)
-			expect(isRatingDefinition({ id: 'r1', name: 'Rating', lines: [] })).toBe(true)
+			expect(isLineDefinition(base)).toBe(true)
+			expect(isRatingDefinition({ id: 'r1', name: 'Rating', lines: [base] })).toBe(true)
 		})
 
 		it('merges the definition fence overrides over the defaults', () => {

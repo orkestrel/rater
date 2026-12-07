@@ -24,23 +24,23 @@ import { WORKSHEET_STAGES } from './constants.js'
 // A rating definition and result as shapes, so they reach an LLM, a tool, and MCP as JSON Schema. A
 // result is shaped in its JSON projection, where a non-finite number is `null`.
 
-/** Describes a `LineDefinition`. */
+/** Describes a `LineDefinition` with non-empty `id` and `name`. */
 export const lineDefinitionShape: ContractShape = objectShape({
-	id: stringShape(),
-	name: stringShape(),
+	id: stringShape({ min: 1 }),
+	name: stringShape({ min: 1 }),
 	description: optionalShape(stringShape()),
 	rate: quantitativeDefinitionShape,
 	metadata: optionalShape(jsonShape()),
 })
 
 /**
- * Describes a `RatingDefinition`.
+ * Describes a `RatingDefinition` with non-empty `id`, `name`, and `lines`.
  */
 export const ratingDefinitionShape: ContractShape = objectShape({
-	id: stringShape(),
-	name: stringShape(),
+	id: stringShape({ min: 1 }),
+	name: stringShape({ min: 1 }),
 	description: optionalShape(stringShape()),
-	lines: arrayShape(lineDefinitionShape),
+	lines: arrayShape(lineDefinitionShape, { min: 1 }),
 	metadata: optionalShape(jsonShape()),
 	shape: optionalShape(shapeShape()),
 })

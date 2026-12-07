@@ -1,4 +1,5 @@
 import {
+	createContract,
 	isRecord,
 	numberShape,
 	objectShape,
@@ -9,8 +10,12 @@ import {
 import {
 	buildRatingDefinition,
 	createRater,
+	isLineDefinition,
+	isRatingDefinition,
 	isRatingResult,
+	lineDefinitionShape,
 	projectRatingResult,
+	ratingDefinitionContract,
 	ratingResultContract,
 } from '@src/core'
 import { describe, expect, it } from 'vitest'
@@ -95,5 +100,27 @@ describe('standing guard contract table', () => {
 			}),
 		).toBe(true)
 		expect(row.wire.is({ ...projected, faults: [{ reason: 'invalid', path: [] }] })).toBe(false)
+	})
+
+	it('rejects empty lines, empty id, and empty name across both guard and contract boundaries', () => {
+		const line = createLine('base', 10)
+		const lineContract = createContract(lineDefinitionShape)
+		for (const badLine of [
+			{ ...line, id: '' },
+			{ ...line, name: '' },
+		]) {
+			expect(isLineDefinition(badLine)).toBe(false)
+			expect(lineContract.is(badLine)).toBe(false)
+		}
+		for (const badRating of [
+			{ id: 'r1', name: 'Rating', lines: [] },
+			{ id: '', name: 'Rating', lines: [line] },
+			{ id: 'r1', name: '', lines: [line] },
+			{ id: 'r1', name: 'Rating', lines: [{ ...line, id: '' }] },
+			{ id: 'r1', name: 'Rating', lines: [{ ...line, name: '' }] },
+		]) {
+			expect(isRatingDefinition(badRating)).toBe(false)
+			expect(ratingDefinitionContract.is(badRating)).toBe(false)
+		}
 	})
 })

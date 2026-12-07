@@ -77,6 +77,11 @@ describe('validators — isLineDefinition', () => {
 		expect(isLineDefinition({ id: 'line', rate })).toBe(false)
 	})
 
+	it('rejects empty id and empty name', () => {
+		expect(isLineDefinition({ id: '', name: 'Line', rate })).toBe(false)
+		expect(isLineDefinition({ id: 'line', name: '', rate })).toBe(false)
+	})
+
 	it('rejects wrong-typed fields', () => {
 		expect(isLineDefinition({ id: 1, name: 'Line', rate })).toBe(false)
 		expect(
@@ -136,13 +141,19 @@ describe('validators — isRatingDefinition', () => {
 		).toBe(true)
 	})
 
-	it('accepts an empty lines array', () => {
-		expect(isRatingDefinition(buildRatingDefinition('r', 'R', []))).toBe(true)
+	it('rejects an empty lines array', () => {
+		expect(isRatingDefinition({ id: 'r1', name: 'Rating', lines: [] })).toBe(false)
+		expect(isRatingDefinition(buildRatingDefinition('r', 'R', []))).toBe(false)
+	})
+
+	it('rejects empty id and empty name', () => {
+		expect(isRatingDefinition({ id: '', name: 'Rating', lines: [line] })).toBe(false)
+		expect(isRatingDefinition({ id: 'r1', name: '', lines: [line] })).toBe(false)
 	})
 
 	it('rejects missing required keys', () => {
 		expect(isRatingDefinition({ id: 'r', name: 'R' })).toBe(false)
-		expect(isRatingDefinition({ name: 'R', lines: [] })).toBe(false)
+		expect(isRatingDefinition({ name: 'R', lines: [line] })).toBe(false)
 	})
 
 	it('rejects a non-array lines and a lines array containing one invalid entry', () => {

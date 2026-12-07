@@ -15,11 +15,14 @@ import {
 	arrayOf,
 	isBoolean,
 	isJSONValue,
+	isNonEmptyArray,
+	isNonEmptyString,
 	isNumber,
 	isString,
 	literalOf,
 	objectOf,
 	recordOf,
+	whereOf,
 } from '@orkestrel/contract'
 import {
 	isAggregation,
@@ -51,14 +54,14 @@ import {
 export const isWorksheetStage: Guard<WorksheetStage> = literalOf('factor', 'group', 'total')
 
 /**
- * Determines whether a value is an exact {@link LineDefinition} record.
+ * Determines whether a value is an exact {@link LineDefinition} record with non-empty `id` and `name`.
  *
  * @remarks
- * Every `LineDefinition` member is checked, including its quantitative
- * definition. Total guard: adversarial input (cycles, hostile prototypes)
- * returns `false`, never throws. The record shape is exact — this package owns
- * the authored input record, so an extra key fails and nothing is left
- * unchecked.
+ * Every `LineDefinition` member is checked, including non-empty `id` and `name`
+ * and its quantitative definition. Total guard: adversarial input (cycles,
+ * hostile prototypes) returns `false`, never throws. The record shape is exact
+ * — this package owns the authored input record, so an extra key fails and
+ * nothing is left unchecked.
  *
  * @param value - The value to test
  * @returns True if `value` is a `LineDefinition`; false otherwise
@@ -69,13 +72,14 @@ export const isWorksheetStage: Guard<WorksheetStage> = literalOf('factor', 'grou
  * import { isLineDefinition } from '@orkestrel/rater'
  *
  * isLineDefinition({ id: 'base', name: 'Base', rate: createQuantitativeDefinition('base', 'Base', []) }) // true
+ * isLineDefinition({ id: '', name: 'Base', rate: createQuantitativeDefinition('base', 'Base', []) }) // false
  * ```
  */
 export function isLineDefinition(value: unknown): value is LineDefinition {
 	return recordOf(
 		{
-			id: isString,
-			name: isString,
+			id: isNonEmptyString,
+			name: isNonEmptyString,
 			description: isString,
 			rate: isQuantitativeDefinition,
 			metadata: isJSONValue,
@@ -85,32 +89,37 @@ export function isLineDefinition(value: unknown): value is LineDefinition {
 }
 
 /**
- * Determines whether a value is an exact {@link RatingDefinition} record.
+ * Determines whether a value is an exact {@link RatingDefinition} record with non-empty `id`, `name`, and `lines`.
  *
  * @remarks
- * Every `RatingDefinition` member is checked, including each nested line
- * definition. Total guard: adversarial input (cycles, hostile prototypes)
- * returns `false`, never throws. The record shape is exact — this package owns
- * the authored input record, so an extra key fails and nothing is left
- * unchecked.
+ * Every `RatingDefinition` member is checked, including non-empty `id`, `name`,
+ * and at least one nested line definition. Total guard: adversarial input
+ * (cycles, hostile prototypes) returns `false`, never throws. The record shape
+ * is exact — this package owns the authored input record, so an extra key fails
+ * and nothing is left unchecked.
  *
  * @param value - The value to test
  * @returns True if `value` is a `RatingDefinition`; false otherwise
  *
  * @example
  * ```ts
+ * import { createQuantitativeDefinition } from '@orkestrel/reason'
  * import { isRatingDefinition } from '@orkestrel/rater'
  *
- * isRatingDefinition({ id: 'r1', name: 'Rating', lines: [] }) // true
+ * isRatingDefinition({
+ * 	id: 'r1',
+ * 	name: 'Rating',
+ * 	lines: [{ id: 'base', name: 'Base', rate: createQuantitativeDefinition('base', 'Base', []) }],
+ * }) // true
  * ```
  */
 export function isRatingDefinition(value: unknown): value is RatingDefinition {
 	return recordOf(
 		{
-			id: isString,
-			name: isString,
+			id: isNonEmptyString,
+			name: isNonEmptyString,
 			description: isString,
-			lines: arrayOf(isLineDefinition),
+			lines: whereOf(arrayOf(isLineDefinition), isNonEmptyArray),
 			metadata: isJSONValue,
 			shape: isContractShape,
 		},
