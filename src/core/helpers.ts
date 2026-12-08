@@ -400,21 +400,26 @@ export function findUnansweredParts(
 	definition: QuantitativeDefinition,
 	result: QuantitativeResult,
 ): ReadonlyArray<Pick<ReasonRefusal, 'group' | 'factor'>> {
-	const answered = new Map(
-		result.groups.map((group): [string, ReadonlySet<string>] => [
-			group.id,
-			new Set(group.factors.map((factor) => factor.id)),
-		]),
-	)
-	return definition.groups
-		.filter((group) => group.enabled !== false)
-		.flatMap((group): ReadonlyArray<Pick<ReasonRefusal, 'group' | 'factor'>> => {
-			const held = answered.get(group.id)
-			if (held === undefined) return [{ group: group.id }]
-			return group.factors
-				.filter((factor) => factor.enabled !== false && !held.has(factor.id))
-				.map((factor) => ({ group: group.id, factor: factor.id }))
-		})
+	if (!definition.groups.some((group) => group.enabled !== false)) return []
+	const answered = new Map<string, ReadonlySet<string>>()
+	for (const entry of result.groups) {
+		answered.set(entry.id, new Set(entry.factors.map((factor) => factor.id)))
+	}
+	const unanswered: Array<Pick<ReasonRefusal, 'group' | 'factor'>> = []
+	for (const group of definition.groups) {
+		if (group.enabled === false) continue
+		const held = answered.get(group.id)
+		if (held === undefined) {
+			unanswered.push({ group: group.id })
+			continue
+		}
+		for (const factor of group.factors) {
+			if (factor.enabled !== false && !held.has(factor.id)) {
+				unanswered.push({ group: group.id, factor: factor.id })
+			}
+		}
+	}
+	return unanswered
 }
 
 /**
@@ -451,15 +456,21 @@ export function findUnansweredParts(
 export function findRepeatedParts(
 	result: QuantitativeResult,
 ): ReadonlyArray<Pick<ReasonRefusal, 'group' | 'factor'>> {
-	const groups = findDuplicates(result.groups).map(
-		(group): Pick<ReasonRefusal, 'group' | 'factor'> => ({ group }),
-	)
+	const groups =
+		result.groups.length > 1
+			? findDuplicates(result.groups).map((group): Pick<ReasonRefusal, 'group' | 'factor'> => ({
+					group,
+				}))
+			: []
 	const factors = result.groups.flatMap((group) =>
-		findDuplicates(group.factors).map((factor): Pick<ReasonRefusal, 'group' | 'factor'> => ({
-			group: group.id,
-			factor,
-		})),
+		group.factors.length > 1
+			? findDuplicates(group.factors).map((factor): Pick<ReasonRefusal, 'group' | 'factor'> => ({
+					group: group.id,
+					factor,
+				}))
+			: [],
 	)
+	if (groups.length === 0 && factors.length === 0) return []
 	return [...groups, ...factors].filter(
 		(part, index, all) =>
 			all.findIndex((held) => held.group === part.group && held.factor === part.factor) === index,
@@ -483,12 +494,19 @@ export function findRepeatedParts(
  * ```
  */
 export function findRepeatedLines(lines: readonly LineDefinition[]): readonly ReasonRefusal[] {
-	const earliest = new Map(
-		lines.map((line, index): [string, number] => [line.id, index]).toReversed(),
-	)
-	return lines.flatMap((line, index): readonly ReasonRefusal[] =>
-		earliest.get(line.id) === index ? [] : [{ cause: 'definition', path: [line.id], index }],
-	)
+	if (lines.length <= 1) return []
+	const seen = new Set<string>()
+	const repeated: ReasonRefusal[] = []
+	for (let index = 0; index < lines.length; index += 1) {
+		const line = lines[index]
+		if (line === undefined) continue
+		if (seen.has(line.id)) {
+			repeated.push({ cause: 'definition', path: [line.id], index })
+		} else {
+			seen.add(line.id)
+		}
+	}
+	return repeated
 }
 
 /**

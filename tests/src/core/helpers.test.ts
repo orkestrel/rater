@@ -494,8 +494,9 @@ describe('helpers — findRepeatedLines', () => {
 		])
 	})
 
-	it('finds nothing in distinct lines or in none', () => {
+	it('finds nothing in distinct lines, one line, or none', () => {
 		expect(findRepeatedLines([])).toEqual([])
+		expect(findRepeatedLines([createLine('a', 1)])).toEqual([])
 		expect(findRepeatedLines([createLine('a', 1), createLine('b', 1)])).toEqual([])
 	})
 })

@@ -75,18 +75,16 @@ export const isWorksheetStage: Guard<WorksheetStage> = literalOf('factor', 'grou
  * isLineDefinition({ id: '', name: 'Base', rate: createQuantitativeDefinition('base', 'Base', []) }) // false
  * ```
  */
-export function isLineDefinition(value: unknown): value is LineDefinition {
-	return recordOf(
-		{
-			id: isNonEmptyString,
-			name: isNonEmptyString,
-			description: isString,
-			rate: isQuantitativeDefinition,
-			metadata: isJSONValue,
-		},
-		['description', 'metadata'],
-	)(value)
-}
+export const isLineDefinition: Guard<LineDefinition> = recordOf(
+	{
+		id: isNonEmptyString,
+		name: isNonEmptyString,
+		description: isString,
+		rate: isQuantitativeDefinition,
+		metadata: isJSONValue,
+	},
+	['description', 'metadata'],
+)
 
 /**
  * Determines whether a value is an exact {@link RatingDefinition} record with non-empty `id`, `name`, and `lines`.
@@ -113,19 +111,17 @@ export function isLineDefinition(value: unknown): value is LineDefinition {
  * }) // true
  * ```
  */
-export function isRatingDefinition(value: unknown): value is RatingDefinition {
-	return recordOf(
-		{
-			id: isNonEmptyString,
-			name: isNonEmptyString,
-			description: isString,
-			lines: whereOf(arrayOf(isLineDefinition), isNonEmptyArray),
-			metadata: isJSONValue,
-			shape: isContractShape,
-		},
-		['description', 'metadata', 'shape'],
-	)(value)
-}
+export const isRatingDefinition: Guard<RatingDefinition> = recordOf(
+	{
+		id: isNonEmptyString,
+		name: isNonEmptyString,
+		description: isString,
+		lines: whereOf(arrayOf(isLineDefinition), isNonEmptyArray),
+		metadata: isJSONValue,
+		shape: isContractShape,
+	},
+	['description', 'metadata', 'shape'],
+)
 
 /**
  * Determines whether a value is an open {@link WorksheetFactor} result object.
@@ -147,21 +143,19 @@ export function isRatingDefinition(value: unknown): value is RatingDefinition {
  * isWorksheetFactor({ id: 'base', applied: true, value: 100, fallback: false, checks: [] }) // true
  * ```
  */
-export function isWorksheetFactor(value: unknown): value is WorksheetFactor {
-	return objectOf(
-		{
-			id: isString,
-			name: isString,
-			description: isString,
-			applied: isBoolean,
-			value: isNumber,
-			raw: isNumber,
-			fallback: isBoolean,
-			checks: arrayOf(isCheckResult),
-		},
-		['name', 'description', 'value', 'raw'],
-	)(value)
-}
+export const isWorksheetFactor: Guard<WorksheetFactor> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		applied: isBoolean,
+		value: isNumber,
+		raw: isNumber,
+		fallback: isBoolean,
+		checks: arrayOf(isCheckResult),
+	},
+	['name', 'description', 'value', 'raw'],
+)
 
 /**
  * Determines whether a value is an open {@link WorksheetGroup} result object.
@@ -183,19 +177,17 @@ export function isWorksheetFactor(value: unknown): value is WorksheetFactor {
  * isWorksheetGroup({ id: 'charges', applied: true, value: 100, factors: [] }) // true
  * ```
  */
-export function isWorksheetGroup(value: unknown): value is WorksheetGroup {
-	return objectOf(
-		{
-			id: isString,
-			name: isString,
-			description: isString,
-			applied: isBoolean,
-			value: isNumber,
-			factors: arrayOf(isWorksheetFactor),
-		},
-		['name', 'description', 'value'],
-	)(value)
-}
+export const isWorksheetGroup: Guard<WorksheetGroup> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		description: isString,
+		applied: isBoolean,
+		value: isNumber,
+		factors: arrayOf(isWorksheetFactor),
+	},
+	['name', 'description', 'value'],
+)
 
 /**
  * Determines whether a value is an open {@link Step} result object.
@@ -217,17 +209,15 @@ export function isWorksheetGroup(value: unknown): value is WorksheetGroup {
  * isStep({ stage: 'total', value: 100 }) // true
  * ```
  */
-export function isStep(value: unknown): value is Step {
-	return objectOf(
-		{
-			stage: isWorksheetStage,
-			id: isString,
-			name: isString,
-			value: isNumber,
-		},
-		['id', 'name'],
-	)(value)
-}
+export const isStep: Guard<Step> = objectOf(
+	{
+		stage: isWorksheetStage,
+		id: isString,
+		name: isString,
+		value: isNumber,
+	},
+	['id', 'name'],
+)
 
 /**
  * Determines whether a value is an open {@link Worksheet} result object.
@@ -250,26 +240,24 @@ export function isStep(value: unknown): value is Step {
  * isWorksheet({ id: 'quote', name: 'Quote', aggregation: 'sum', value: 0, groups: [], steps: [], trace: [], refusals: [], success: true, faults: [], repairs: [], defaulted: [] }) // true
  * ```
  */
-export function isWorksheet(value: unknown): value is Worksheet {
-	return objectOf(
-		{
-			id: isString,
-			name: isString,
-			aggregation: isAggregation,
-			precision: isNumber,
-			value: isNumber,
-			groups: arrayOf(isWorksheetGroup),
-			steps: arrayOf(isStep),
-			trace: arrayOf(isString),
-			refusals: arrayOf(isReasonRefusal),
-			success: isBoolean,
-			faults: arrayOf(isAuditFault),
-			repairs: arrayOf(isAuditFault),
-			defaulted: arrayOf(isFieldPath),
-		},
-		['precision'],
-	)(value)
-}
+export const isWorksheet: Guard<Worksheet> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		aggregation: isAggregation,
+		precision: isNumber,
+		value: isNumber,
+		groups: arrayOf(isWorksheetGroup),
+		steps: arrayOf(isStep),
+		trace: arrayOf(isString),
+		refusals: arrayOf(isReasonRefusal),
+		success: isBoolean,
+		faults: arrayOf(isAuditFault),
+		repairs: arrayOf(isAuditFault),
+		defaulted: arrayOf(isFieldPath),
+	},
+	['precision'],
+)
 
 /**
  * Determines whether a value is an open {@link LineResult} object.
@@ -291,20 +279,18 @@ export function isWorksheet(value: unknown): value is Worksheet {
  * ```ts
  * import { isLineResult } from '@orkestrel/rater'
  *
- * isLineResult({ id: 'base', name: 'Base', worksheet: { id: 'base', name: 'Base', aggregation: 'sum', value: 0, groups: [], steps: [], trace: [], refusals: [], success: false } }) // true
+ * isLineResult({ id: 'base', name: 'Base', worksheet: { id: 'base', name: 'Base', aggregation: 'sum', value: 0, groups: [], steps: [], trace: [], refusals: [], success: false, faults: [], repairs: [], defaulted: [] } }) // true
  * ```
  */
-export function isLineResult(value: unknown): value is LineResult {
-	return objectOf(
-		{
-			id: isString,
-			name: isString,
-			amount: isNumber,
-			worksheet: isWorksheet,
-		},
-		['amount'],
-	)(value)
-}
+export const isLineResult: Guard<LineResult> = objectOf(
+	{
+		id: isString,
+		name: isString,
+		amount: isNumber,
+		worksheet: isWorksheet,
+	},
+	['amount'],
+)
 
 /**
  * Determines whether a value is an open {@link RatingResult} object.
@@ -328,17 +314,15 @@ export function isLineResult(value: unknown): value is LineResult {
  * isRatingResult({ lines: [], success: true, refusals: [], faults: [], repairs: [], defaulted: [] }) // true
  * ```
  */
-export function isRatingResult(value: unknown): value is RatingResult {
-	return objectOf(
-		{
-			lines: arrayOf(isLineResult),
-			total: isNumber,
-			success: isBoolean,
-			refusals: arrayOf(isReasonRefusal),
-			faults: arrayOf(isAuditFault),
-			repairs: arrayOf(isAuditFault),
-			defaulted: arrayOf(isFieldPath),
-		},
-		['total'],
-	)(value)
-}
+export const isRatingResult: Guard<RatingResult> = objectOf(
+	{
+		lines: arrayOf(isLineResult),
+		total: isNumber,
+		success: isBoolean,
+		refusals: arrayOf(isReasonRefusal),
+		faults: arrayOf(isAuditFault),
+		repairs: arrayOf(isAuditFault),
+		defaulted: arrayOf(isFieldPath),
+	},
+	['total'],
+)

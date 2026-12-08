@@ -1,6 +1,8 @@
+import type { ContractShape } from '@orkestrel/contract'
 import type { LogicalResult, QuantitativeResult, ReasonEventMap } from '@orkestrel/reason'
-import type { LineResult, RaterEventMap } from '@src/core'
+import type { LineDefinition, LineResult, RaterEventMap } from '@src/core'
 import {
+	isContractError,
 	isRecord,
 	numberShape,
 	objectShape,
@@ -36,6 +38,7 @@ import {
 	createLine,
 	createLookupFailureLine,
 	createLyingResult,
+	createQuantitativeResult,
 	createQuoteRate,
 	createStubEngine,
 	createSubject,
@@ -1280,6 +1283,385 @@ describe('Rater — an injected engine it cannot trust', () => {
 		const result = rater.rate([line], createSubject())
 		expect(result.success).toBe(false)
 		expect(result.total).toBeUndefined()
+		rater.destroy()
+	})
+})
+
+describe('Rater — constructor options', () => {
+	it('throws ContractError when given an unknown option key', () => {
+		const error = captureError(() =>
+			invokeUnchecked<ReturnType<typeof createRater>>(undefined, createRater, [{ bogus: 1 }]),
+		)
+		expect(isContractError(error)).toBe(true)
+	})
+
+	it.each<[string, unknown]>([
+		['non-boolean trace', { trace: 'no' }],
+		['empty engine object', { engine: {} }],
+		['array engine', { engine: [] }],
+		['non-function total', { total: 'sum' }],
+		['non-record on hooks', { on: 'bad' }],
+		['non-function error handler', { error: 123 }],
+		['non-record options bag', 'not-a-record'],
+	])('throws ContractError for %s', (_label, options) => {
+		const error = captureError(() =>
+			invokeUnchecked<ReturnType<typeof createRater>>(undefined, createRater, [options]),
+		)
+		expect(isContractError(error)).toBe(true)
+	})
+
+	it('accepts a callable engine carrying a reason method', () => {
+		const backing = createEngine()
+		const callable = Object.assign(() => undefined, {
+			emitter: backing.emitter,
+			reason: backing.reason.bind(backing),
+			register: backing.register.bind(backing),
+			reasoner: backing.reasoner.bind(backing),
+			reasoners: backing.reasoners.bind(backing),
+			supports: backing.supports.bind(backing),
+			validate: backing.validate.bind(backing),
+			destroy: backing.destroy.bind(backing),
+		})
+		const rater = createRater({ engine: callable })
+		const result = rater.rate([createLine('a', 10)], createSubject())
+		expect(result.success).toBe(true)
+		expect(result.total).toBe(10)
+		rater.destroy()
+		backing.destroy()
+	})
+})
+
+describe('Rater — trace option', () => {
+	it('records trace entries by default and omits them on an owned engine when trace is false', () => {
+		const withTrace = createRater()
+		const withoutTrace = createRater({ trace: false })
+		const line = buildLineDefinition('quote', 'Quote', createQuoteRate())
+		const subject = createSubject({ seats: 4 })
+		const traced = withTrace.rate([line], subject)
+		const untraced = withoutTrace.rate([line], subject)
+		expect(traced.lines[0]?.worksheet.trace.length).toBeGreaterThan(0)
+		expect(untraced.lines[0]?.worksheet.trace).toEqual([])
+		expect(untraced.total).toBe(traced.total)
+		expect(untraced.lines[0]?.worksheet.steps).toEqual(traced.lines[0]?.worksheet.steps)
+		withTrace.destroy()
+		withoutTrace.destroy()
+	})
+
+	it('clears foreign engine trace entries when trace is false while preserving valid answers', () => {
+		const stub = createStubEngine(
+			createAnsweredResult({ trace: ['foreign step 1', 'foreign step 2'] }),
+		)
+		const tracedRater = createRater({ engine: stub, trace: true })
+		const untracedRater = createRater({ engine: stub, trace: false })
+		const line = createLine('answered', 5)
+		const traced = tracedRater.rate([line], createSubject())
+		const untraced = untracedRater.rate([line], createSubject())
+		expect(traced.lines[0]?.worksheet.trace).toEqual(['foreign step 1', 'foreign step 2'])
+		expect(untraced.lines[0]?.worksheet.trace).toEqual([])
+		expect(untraced.success).toBe(true)
+		expect(untraced.total).toBe(17)
+		tracedRater.destroy()
+		untracedRater.destroy()
+	})
+
+	it('refuses a foreign result carrying a malformed trace even when trace is false', () => {
+		const badTraceEngine = invokeUnchecked<ReturnType<typeof createStubEngine>>(
+			undefined,
+			createStubEngine,
+			[{ ...createAnsweredResult(), trace: [42] }],
+		)
+		const rater = createRater({ engine: badTraceEngine, trace: false })
+		const result = rater.rate([createLine('answered', 5)], createSubject())
+		expect(result.success).toBe(false)
+		expect(result.total).toBeUndefined()
+		expect(result.lines[0]?.worksheet.refusals).toEqual([{ cause: 'malformed' }])
+		expect(result.refusals).toEqual([{ cause: 'malformed', path: ['answered'] }])
+		expect(result.lines[0]?.worksheet.trace).toEqual([])
+		rater.destroy()
+
+		const throwingTrace = createAnsweredResult()
+		Object.defineProperty(throwingTrace, 'trace', {
+			enumerable: true,
+			get(): never {
+				throw new Error('trace trap')
+			},
+		})
+		const trapRater = createRater({ engine: createStubEngine(throwingTrace), trace: false })
+		const trapped = trapRater.rate([createLine('answered', 5)], createSubject())
+		expect(trapped.success).toBe(false)
+		expect(trapped.lines[0]?.worksheet.refusals).toEqual([{ cause: 'malformed' }])
+		expect(trapped.lines[0]?.worksheet.trace).toEqual([])
+		trapRater.destroy()
+	})
+})
+
+describe('Rater — plan caching and fast path', () => {
+	it('bypasses the plan cache for a mutable or shallow-frozen RatingDefinition mutated between calls', () => {
+		const line = buildLineDefinition(
+			'line',
+			'Line',
+			createQuantitativeDefinition('line', 'Line', [
+				createFactorGroup('g', 'sum', [createFieldFactor('f', 'points')]),
+			]),
+		)
+		const definition: {
+			id: string
+			name: string
+			lines: LineDefinition[]
+			shape: ContractShape
+		} = {
+			id: 'r',
+			name: 'R',
+			lines: [line],
+			shape: objectShape({ points: numberShape() }),
+		}
+		const rater = createRater()
+		expect(rater.rate(definition, { points: 5 }).total).toBe(5)
+		definition.shape = objectShape({ other: numberShape() })
+		const shapeError = captureError(() => rater.rate(definition, { other: 5 }))
+		expect(isRaterError(shapeError) && shapeError.code).toBe('DEFINITION')
+
+		const mutableLines = [line]
+		const shallow = Object.freeze({
+			id: 'shallow',
+			name: 'Shallow',
+			lines: mutableLines,
+			shape: objectShape({ points: numberShape() }),
+		})
+		expect(rater.rate(shallow, { points: 3 }).total).toBe(3)
+		mutableLines.push(
+			buildLineDefinition(
+				'extra',
+				'Extra',
+				createQuantitativeDefinition('extra', 'Extra', [
+					createFactorGroup('g', 'sum', [createFieldFactor('f', 'missing')]),
+				]),
+			),
+		)
+		const lineError = captureError(() => rater.rate(shallow, { points: 3 }))
+		expect(isRaterError(lineError) && lineError.code).toBe('DEFINITION')
+		rater.destroy()
+	})
+
+	it('bypasses the plan cache for a SubclassArray even when frozen', () => {
+		const line = deepFreeze(createLine('a', 10))
+		const SubclassArray = class extends Array<LineDefinition> {}
+		const reads: number[] = []
+		const sub = new SubclassArray(line)
+		Object.defineProperty(sub, 0, {
+			enumerable: true,
+			configurable: true,
+			get(): LineDefinition {
+				reads.push(1)
+				return line
+			},
+		})
+		Object.freeze(sub)
+		const rater = createRater()
+		expect(rater.rate(sub, createSubject()).total).toBe(10)
+		const afterFirst = reads.length
+		expect(afterFirst).toBeGreaterThan(0)
+		expect(rater.rate(sub, createSubject()).total).toBe(10)
+		expect(reads.length).toBeGreaterThan(afterFirst)
+		rater.destroy()
+	})
+
+	it('reuses cached plans for frozen definitions and frozen line arrays without leaking mutable refusals', () => {
+		const lineA = createLine('dup', 10)
+		const lineB = createLine('dup', 20)
+		const frozenLines = deepFreeze([lineA, lineB])
+		const frozenDef = deepFreeze(
+			buildRatingDefinition('r', 'R', [
+				buildLineDefinition(
+					'points',
+					'Points',
+					createQuantitativeDefinition('points', 'Points', [
+						createFactorGroup('g', 'sum', [createFieldFactor('f', 'points')]),
+					]),
+				),
+			]),
+		)
+		const rater = createRater()
+		const firstDup = rater.rate(frozenLines, createSubject())
+		expect(firstDup.refusals).toEqual([{ cause: 'definition', path: ['dup'], index: 1 }])
+		Reflect.set(firstDup.refusals[0]?.path ?? [], 0, 'tampered')
+		const secondDup = rater.rate(frozenLines, createSubject())
+		expect(secondDup.refusals).toEqual([{ cause: 'definition', path: ['dup'], index: 1 }])
+		expect(rater.rate(frozenDef, { points: 7 }).total).toBe(7)
+		expect(rater.rate(frozenDef, { points: 9 }).total).toBe(9)
+		rater.destroy()
+	})
+
+	it('validates un-frozen filtered arrays of frozen lines across owned and injected engines', () => {
+		const lineA = deepFreeze(
+			buildLineDefinition(
+				'a',
+				'A',
+				createQuantitativeDefinition('a', 'A', [
+					createFactorGroup('charge', 'sum', [
+						createStaticFactor('base', 10),
+						createStaticFactor('skip', 1, { enabled: false }),
+					]),
+					createFactorGroup('off', 'sum', [createStaticFactor('x', 1)], { enabled: false }),
+				]),
+			),
+		)
+		const lineB = deepFreeze(createLine('b', 20))
+		const rating = deepFreeze(buildRatingDefinition('r', 'R', [lineA, lineB]))
+		const owned = createRater()
+		const engine = createEngine()
+		const injected = createRater({ engine })
+		expect(owned.rate(rating, createSubject()).total).toBe(30)
+		const filtered = rating.lines.filter((entry) => entry.id === 'a')
+		expect(owned.rate(filtered, createSubject())).toEqual(injected.rate(filtered, createSubject()))
+		expect(owned.rate(filtered, createSubject()).total).toBe(10)
+
+		const omittingStub = createStubEngine(
+			createQuantitativeResult({
+				success: true,
+				value: 10,
+				count: 1,
+				groups: [{ id: 'charge', applied: true, value: 10, factors: [] }],
+			}),
+		)
+		const foreign = createRater({ engine: omittingStub })
+		expect(foreign.rate(filtered, createSubject()).refusals).toEqual([
+			{ cause: 'malformed', group: 'charge', factor: 'base', path: ['a'] },
+		])
+		expect(foreign.rate(filtered, createSubject()).refusals).toEqual([
+			{ cause: 'malformed', group: 'charge', factor: 'base', path: ['a'] },
+		])
+		owned.destroy()
+		injected.destroy()
+		foreign.destroy()
+		engine.destroy()
+	})
+
+	it('preserves per-line shape admission, repairs, and defaults on the owned fast path', () => {
+		const line = buildLineDefinition(
+			'shaped',
+			'Shaped',
+			createQuantitativeDefinition(
+				'shaped',
+				'Shaped',
+				[createFactorGroup('g', 'sum', [createFieldFactor('f', 'points')])],
+				{
+					shape: objectShape({
+						points: numberShape(),
+						note: optionalShape(stringShape(), { default: 'none' }),
+					}),
+				},
+			),
+		)
+		const owned = createRater()
+		const engine = createEngine()
+		const injected = createRater({ engine })
+		const ownedResult = owned.rate([line], { points: '7' })
+		const injectedResult = injected.rate([line], { points: '7' })
+		expect(ownedResult.total).toBe(7)
+		expect(ownedResult.repairs.map((fault) => fault.path)).toEqual([['points']])
+		expect(ownedResult.defaulted).toEqual([['note']])
+		expect(ownedResult).toEqual(injectedResult)
+		owned.destroy()
+		injected.destroy()
+		engine.destroy()
+	})
+
+	it('throws DEFINITION for duplicate group or factor ids on the owned fast path', () => {
+		const dupGroupLine = buildLineDefinition(
+			'dup-group',
+			'DupGroup',
+			createQuantitativeDefinition('dup-group', 'DupGroup', [
+				createFactorGroup('same', 'sum', [createStaticFactor('a', 1)]),
+				createFactorGroup('same', 'sum', [createStaticFactor('b', 2)]),
+			]),
+		)
+		const dupFactorLine = buildLineDefinition(
+			'dup-factor',
+			'DupFactor',
+			createQuantitativeDefinition('dup-factor', 'DupFactor', [
+				createFactorGroup('g', 'sum', [
+					createStaticFactor('same', 1),
+					createStaticFactor('same', 2),
+				]),
+			]),
+		)
+		const rater = createRater()
+		const groupError = captureError(() => rater.rate([dupGroupLine], createSubject()))
+		const factorError = captureError(() => rater.rate([dupFactorLine], createSubject()))
+		expect(isRaterError(groupError) && groupError.code).toBe('DEFINITION')
+		expect(isRaterError(factorError) && factorError.code).toBe('DEFINITION')
+		rater.destroy()
+	})
+
+	it('throws DEFINITION for a line with extra keys or empty id even when line.rate is valid', () => {
+		const validLine = createLine('a', 10)
+		const rater = createRater()
+		const extraKeyError = captureError(() =>
+			invokeUnchecked<unknown>(rater, rater.rate, [
+				[{ ...validLine, extra: true }],
+				createSubject(),
+			]),
+		)
+		const emptyIdError = captureError(() => rater.rate([{ ...validLine, id: '' }], createSubject()))
+		expect(isRaterError(extraKeyError) && extraKeyError.code).toBe('DEFINITION')
+		expect(isRaterError(emptyIdError) && emptyIdError.code).toBe('DEFINITION')
+		rater.destroy()
+	})
+
+	it('catches duplicate groups pushed onto a mutable line between calls on the owned fast path', () => {
+		const group = createFactorGroup('g1', 'sum', [createStaticFactor('flat', 10)])
+		const rate = {
+			id: 'mut',
+			name: 'Mut',
+			reasoning: 'quantitative' as const,
+			aggregation: 'sum' as const,
+			groups: [group],
+		}
+		const line = buildLineDefinition('line1', 'Line 1', rate)
+		const owned = createRater()
+		const engine = createEngine()
+		const injected = createRater({ engine })
+		expect(owned.rate([line], createSubject()).total).toBe(10)
+		expect(injected.rate([line], createSubject()).total).toBe(10)
+		rate.groups.push(group)
+		const ownedSecond = owned.rate([line], createSubject())
+		const injectedSecond = injected.rate([line], createSubject())
+		expect(ownedSecond).toEqual(injectedSecond)
+		expect(ownedSecond.success).toBe(false)
+		expect(ownedSecond.refusals).toEqual([{ cause: 'malformed', group: 'g1', path: ['line1'] }])
+		owned.destroy()
+		injected.destroy()
+		engine.destroy()
+	})
+
+	it('refuses invalid or throwing on hooks cleanly and preserves MISMATCH before shape validation', () => {
+		const badHook = captureError(() =>
+			invokeUnchecked<ReturnType<typeof createRater>>(undefined, createRater, [
+				{ on: { rate: 123 } },
+			]),
+		)
+		const throwingOn = Object.defineProperty({}, 'rate', {
+			enumerable: true,
+			get() {
+				throw new Error('hook boom')
+			},
+		})
+		const throwingHook = captureError(() =>
+			invokeUnchecked<ReturnType<typeof createRater>>(undefined, createRater, [{ on: throwingOn }]),
+		)
+		expect(isContractError(badHook)).toBe(true)
+		expect(isContractError(throwingHook)).toBe(true)
+
+		const line = createLine('a', 10)
+		const badShapeRating = buildRatingDefinition('bad', 'Bad', [line], {
+			shape: objectShape({ missing: numberShape() }),
+		})
+		const rater = createRater()
+		const subjectError = captureError(() =>
+			invokeUnchecked<unknown>(rater, rater.rate, [badShapeRating, null]),
+		)
+		expect(isRaterError(subjectError) && subjectError.code).toBe('MISMATCH')
 		rater.destroy()
 	})
 })

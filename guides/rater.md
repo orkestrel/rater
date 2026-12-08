@@ -63,7 +63,7 @@ is `true` only when every line's `worksheet.success` is `true`. A `RatingResult`
 
 The rater reads each answer of the engine once, into plain objects it owns, and fails closed. An answer that is no quantitative result is `malformed` alone. A success is `malformed` beside a refusal or a fault, once for each enabled group or factor of the definition it omits and for each group id, or factor id within a group, it lists more than once, whatever the entries hold (named in `group` and `factor`), and for a value that is not a finite number (held in `actual`). A failure that names no refusal and no fault is `silent`. A group or a factor the answer holds no result for carries no `value` on the worksheet, so a worksheet reports no number the engine did not give. A line whose id an earlier line of the rating holds is rated like any other, and adds a `definition` refusal with its id in `path` and its place in `index`, so the rating refuses and says which line repeats; no `total` is derived. The wording of each cause belongs to `@orkestrel/interpret`, which a consumer hands the result to.
 
-A `RatingDefinition` may carry a `shape`, which admits the subject through `reason`'s door before any line reads it. A refusal rates no line and names each fault, and `repairs` and `defaulted` report what the door changed. The shape is checked once per definition against what its lines read, and a shape that cannot stand or misses a field throws `RaterError` `'DEFINITION'`. A plain line list has no door.
+A `RatingDefinition` may carry a `shape`, which admits the subject through `reason`'s door before any line reads it. A refusal rates no line and names each fault, and `repairs` and `defaulted` report what the door changed. Deeply frozen definitions and frozen line arrays reuse compiled validation and deduplication plans across repeated calls, and `RaterOptions.trace: false` disables execution trace capture cleanly across both owned and injected engines (after full foreign-result validation). A plain line list has no door.
 
 A definition crosses a boundary on `ratingDefinitionContract.is`, never `parse`. The contract checks nested shapes structurally, so `shape: 42` fails both the contract and `isRatingDefinition`. A result crosses as `projectRatingResult`, which `ratingResultContract` admits, because a factor's `actual`, a check's `actual`, and a refusal's `actual` hold whatever the subject held and a worksheet's numbers may be `NaN`.
 
@@ -118,7 +118,7 @@ rater.destroy()
 | `LineResult`       | interface | `{ id, name, amount?, worksheet }`                                                                                  | Represents one line's rating outcome.                                                |
 | `RatingResult`     | interface | `{ lines, total?, success, refusals, faults, repairs, defaulted }`                                                  | Represents a rated outcome across every line of one `rate` call.                     |
 | `RaterEventMap`    | type      | `{ readonly rate: readonly [subject: Subject, result: RatingResult]; }`                                             | Represents the push observation surface of a `RaterInterface`.                       |
-| `RaterOptions`     | interface | `{ on?, error?, engine?, total? }`                                                                                  | Configures `createRater` and the `Rater` constructor.                                |
+| `RaterOptions`     | interface | `{ on?, error?, engine?, total?, trace? }`                                                                          | Configures `createRater` and the `Rater` constructor.                                |
 | `RaterInterface`   | interface | `{ emitter, rate(), destroy() }`                                                                                    | Represents the rating orchestrator over the shared quantitative reasoning engine.    |
 
 `RaterInterface`'s `emitter` is a `readonly` data member and stays in this table's
@@ -164,17 +164,17 @@ or extra members. `isRatingResult` is the borrowed-engine boundary: it and its n
 result guards reject arrays and check every published typed member without narrowing
 plain numbers, strings, or unknown values.
 
-| Name                 | Kind     | Signature                                       | Summary                                                                                                    |
-| -------------------- | -------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `isWorksheetStage`   | const    | `Guard<WorksheetStage>`                         | Determines whether a value is a `WorksheetStage` literal.                                                  |
-| `isLineDefinition`   | function | `(value: unknown) => value is LineDefinition`   | Determines whether a value is an exact `LineDefinition` record with non-empty `id` and `name`.             |
-| `isRatingDefinition` | function | `(value: unknown) => value is RatingDefinition` | Determines whether a value is an exact `RatingDefinition` record with non-empty `id`, `name`, and `lines`. |
-| `isWorksheetFactor`  | function | `(value: unknown) => value is WorksheetFactor`  | Determines whether a value is an open `WorksheetFactor` result object.                                     |
-| `isWorksheetGroup`   | function | `(value: unknown) => value is WorksheetGroup`   | Determines whether a value is an open `WorksheetGroup` result object.                                      |
-| `isStep`             | function | `(value: unknown) => value is Step`             | Determines whether a value is an open `Step` result object.                                                |
-| `isWorksheet`        | function | `(value: unknown) => value is Worksheet`        | Determines whether a value is an open `Worksheet` result object.                                           |
-| `isLineResult`       | function | `(value: unknown) => value is LineResult`       | Determines whether a value is an open `LineResult` object.                                                 |
-| `isRatingResult`     | function | `(value: unknown) => value is RatingResult`     | Determines whether a value is an open `RatingResult` object.                                               |
+| Name                 | Kind  | Signature                 | Summary                                                                                                    |
+| -------------------- | ----- | ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `isWorksheetStage`   | const | `Guard<WorksheetStage>`   | Determines whether a value is a `WorksheetStage` literal.                                                  |
+| `isLineDefinition`   | const | `Guard<LineDefinition>`   | Determines whether a value is an exact `LineDefinition` record with non-empty `id` and `name`.             |
+| `isRatingDefinition` | const | `Guard<RatingDefinition>` | Determines whether a value is an exact `RatingDefinition` record with non-empty `id`, `name`, and `lines`. |
+| `isWorksheetFactor`  | const | `Guard<WorksheetFactor>`  | Determines whether a value is an open `WorksheetFactor` result object.                                     |
+| `isWorksheetGroup`   | const | `Guard<WorksheetGroup>`   | Determines whether a value is an open `WorksheetGroup` result object.                                      |
+| `isStep`             | const | `Guard<Step>`             | Determines whether a value is an open `Step` result object.                                                |
+| `isWorksheet`        | const | `Guard<Worksheet>`        | Determines whether a value is an open `Worksheet` result object.                                           |
+| `isLineResult`       | const | `Guard<LineResult>`       | Determines whether a value is an open `LineResult` object.                                                 |
+| `isRatingResult`     | const | `Guard<RatingResult>`     | Determines whether a value is an open `RatingResult` object.                                               |
 
 Each guard answers `true` for a value of its own shape:
 

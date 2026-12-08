@@ -170,13 +170,16 @@ export type RaterEventMap = {
  * `engine` — an injected {@link ReasonInterface}; when omitted, `Rater` builds
  * and owns its own quantitative-only engine (`bail: false`), destroying it on
  * `destroy()`. `total` — a {@link TotalHandler} overriding the default
- * {@link sumAmounts} projection.
+ * {@link sumAmounts} projection. `trace` — if `true`, records worksheet execution
+ * trace entries; if `false`, configures the owned reasoner and forces `worksheet.trace`
+ * empty (`[]`). Default: `true`.
  */
 export interface RaterOptions {
 	readonly on?: EmitterHooks<RaterEventMap>
 	readonly error?: EmitterErrorHandler
 	readonly engine?: ReasonInterface
 	readonly total?: TotalHandler
+	readonly trace?: boolean
 }
 
 /**
