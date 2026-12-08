@@ -18,6 +18,7 @@ import {
 	buildWorksheetStep,
 	buildWorksheetSteps,
 	copyResult,
+	extendRatingDefinition,
 	findRepeatedLines,
 	findRepeatedParts,
 	findUnansweredParts,
@@ -507,5 +508,55 @@ describe('helpers — buildMalformedResult', () => {
 		expect(result.success).toBe(false)
 		expect(result.refusals).toEqual([{ cause: 'malformed' }])
 		expect(isQuantitativeResult(result)).toBe(true)
+	})
+})
+
+describe('helpers — extendRatingDefinition', () => {
+	it('replaces matching lines in place, appends new lines, preserves omitted fields, and leaves inputs unmutated', () => {
+		const base = buildLineDefinition(
+			'base',
+			'Base',
+			createQuantitativeDefinition('base', 'Base', [
+				createFactorGroup('g', 'sum', [createStaticFactor('flat', 100)]),
+			]),
+		)
+		const fee = buildLineDefinition(
+			'fee',
+			'Fee',
+			createQuantitativeDefinition('fee', 'Fee', [
+				createFactorGroup('g', 'sum', [createStaticFactor('flat', 10)]),
+			]),
+		)
+		const baseUpdated = buildLineDefinition(
+			'base',
+			'Base Updated',
+			createQuantitativeDefinition('base', 'Base Updated', [
+				createFactorGroup('g', 'sum', [createStaticFactor('flat', 150)]),
+			]),
+		)
+		const origin = Object.freeze(
+			buildRatingDefinition('r1', 'Original', Object.freeze([base, fee]), {
+				description: 'Orig desc',
+			}),
+		)
+
+		const extended = extendRatingDefinition(origin, {
+			name: 'Extended',
+			lines: [
+				baseUpdated,
+				buildLineDefinition('tax', 'Tax', createQuantitativeDefinition('tax', 'Tax', [])),
+			],
+		})
+
+		expect(extended.id).toBe('r1')
+		expect(extended.name).toBe('Extended')
+		expect(extended.description).toBe('Orig desc')
+		expect('metadata' in extended).toBe(false)
+		expect('shape' in extended).toBe(false)
+		expect(extended.lines.map((entry) => entry.id)).toEqual(['base', 'fee', 'tax'])
+		expect(extended.lines[0]?.name).toBe('Base Updated')
+		expect(isRatingDefinition(extended)).toBe(true)
+		expect(origin.lines.length).toBe(2)
+		expect(origin.lines[0]?.name).toBe('Base')
 	})
 })

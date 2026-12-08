@@ -11,6 +11,7 @@ import type {
 	LineDefinition,
 	LineResult,
 	RatingDefinition,
+	RatingExtension,
 	RatingResult,
 	Step,
 	Worksheet,
@@ -18,7 +19,7 @@ import type {
 	WorksheetGroup,
 	WorksheetStage,
 } from './types.js'
-import { attempt, isFiniteNumber, isSuccess } from '@orkestrel/contract'
+import { attempt, isFiniteNumber, isSuccess, pickDefined } from '@orkestrel/contract'
 import {
 	findDuplicates,
 	isQuantitativeResult,
@@ -660,4 +661,55 @@ export function projectRatingResult(result: RatingResult): JSONValue | undefined
 	}))
 	const refusals = result.refusals.map((refusal) => projectRefusal(refusal))
 	return projectValue({ ...result, refusals, lines }, new Set(), { left: Number.POSITIVE_INFINITY })
+}
+
+/**
+ * Extends a {@link RatingDefinition} copy-on-write, replacing matching lines by id and appending new ones.
+ *
+ * @param definition - The base rating definition
+ * @param changes - Partial field overrides and additional or replacement lines
+ * @returns A fresh rating definition with the merged fields and lines
+ *
+ * @example
+ * ```ts
+ * import { buildLineDefinition, buildRatingDefinition, extendRatingDefinition } from '@orkestrel/rater'
+ * import { createQuantitativeDefinition } from '@orkestrel/reason'
+ *
+ * const base = buildLineDefinition('base', 'Base', createQuantitativeDefinition('base', 'Base', []))
+ * const extra = buildLineDefinition('fee', 'Fee', createQuantitativeDefinition('fee', 'Fee', []))
+ * extendRatingDefinition(buildRatingDefinition('r1', 'Rating', [base]), { lines: [extra] }).lines.length // 2
+ * ```
+ */
+export function extendRatingDefinition(
+	definition: RatingDefinition,
+	changes: RatingExtension,
+): RatingDefinition {
+	const lines = [...definition.lines]
+	const indexById = new Map<string, number>()
+	for (let i = 0; i < lines.length; i += 1) {
+		const line = lines[i]
+		if (line !== undefined) indexById.set(line.id, i)
+	}
+	if (changes.lines !== undefined) {
+		for (const incoming of changes.lines) {
+			const existing = indexById.get(incoming.id)
+			if (existing !== undefined) {
+				lines[existing] = incoming
+			} else {
+				indexById.set(incoming.id, lines.length)
+				lines.push(incoming)
+			}
+		}
+	}
+	const optionals = pickDefined({
+		description: changes.description ?? definition.description,
+		metadata: changes.metadata ?? definition.metadata,
+		shape: changes.shape ?? definition.shape,
+	})
+	return {
+		id: changes.id ?? definition.id,
+		name: changes.name ?? definition.name,
+		...optionals,
+		lines,
+	}
 }

@@ -50,6 +50,16 @@ export interface RatingDefinition {
 	readonly shape?: ContractShape
 }
 
+/** Carries optional overrides merged over a {@link RatingDefinition}. */
+export interface RatingExtension {
+	readonly id?: string
+	readonly name?: string
+	readonly description?: string
+	readonly lines?: readonly LineDefinition[]
+	readonly metadata?: JSONValue
+	readonly shape?: ContractShape
+}
+
 /**
  * Represents a resolved quantitative factor, joined to its authored metadata.
  *
