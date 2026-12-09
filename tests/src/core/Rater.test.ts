@@ -1,5 +1,10 @@
 import type { ContractShape } from '@orkestrel/contract'
-import type { LogicalResult, QuantitativeResult, ReasonEventMap } from '@orkestrel/reason'
+import type {
+	LogicalResult,
+	QuantitativeDefinition,
+	QuantitativeResult,
+	ReasonEventMap,
+} from '@orkestrel/reason'
 import type { LineDefinition, LineResult, RaterEventMap } from '@src/core'
 import {
 	isContractError,
@@ -16,6 +21,8 @@ import {
 	createFieldFactor,
 	createLookupFactor,
 	createQuantitativeDefinition,
+	createQuantitativeReasoner,
+	createReason,
 	createStaticFactor,
 } from '@orkestrel/reason'
 import * as core from '@src/core'
@@ -1611,12 +1618,13 @@ describe('Rater — plan caching and fast path', () => {
 
 	it('catches duplicate groups pushed onto a mutable line between calls on the owned fast path', () => {
 		const group = createFactorGroup('g1', 'sum', [createStaticFactor('flat', 10)])
-		const rate = {
+		const mutGroups = [group]
+		const rate: QuantitativeDefinition = {
 			id: 'mut',
 			name: 'Mut',
-			reasoning: 'quantitative' as const,
-			aggregation: 'sum' as const,
-			groups: [group],
+			reasoning: 'quantitative',
+			aggregation: 'sum',
+			groups: mutGroups,
 		}
 		const line = buildLineDefinition('line1', 'Line 1', rate)
 		const owned = createRater()
@@ -1624,12 +1632,22 @@ describe('Rater — plan caching and fast path', () => {
 		const injected = createRater({ engine })
 		expect(owned.rate([line], createSubject()).total).toBe(10)
 		expect(injected.rate([line], createSubject()).total).toBe(10)
-		rate.groups.push(group)
-		const ownedSecond = owned.rate([line], createSubject())
-		const injectedSecond = injected.rate([line], createSubject())
-		expect(ownedSecond).toEqual(injectedSecond)
-		expect(ownedSecond.success).toBe(false)
-		expect(ownedSecond.refusals).toEqual([{ cause: 'malformed', group: 'g1', path: ['line1'] }])
+		mutGroups.push(group)
+		const ownedError = captureError(() => owned.rate([line], createSubject()))
+		const injectedError = captureError(() => injected.rate([line], createSubject()))
+		expect(isRaterError(ownedError) && ownedError.code).toBe('DEFINITION')
+		expect(isRaterError(injectedError) && injectedError.code).toBe('DEFINITION')
+		const noValEngine = createReason({
+			reasoners: [createQuantitativeReasoner()],
+			bail: false,
+			validate: false,
+		})
+		const injectedNoVal = createRater({ engine: noValEngine })
+		const malformed = injectedNoVal.rate([line], createSubject())
+		expect(malformed.success).toBe(false)
+		expect(malformed.refusals).toEqual([{ cause: 'malformed', group: 'g1', path: ['line1'] }])
+		injectedNoVal.destroy()
+		noValEngine.destroy()
 		owned.destroy()
 		injected.destroy()
 		engine.destroy()
