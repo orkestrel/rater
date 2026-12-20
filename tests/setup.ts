@@ -71,7 +71,13 @@ import {
 	isRaterError,
 	settleResult,
 } from '@src/core'
-import { captureError, createRecorder, invokeUnchecked, requireValue } from '@orkestrel/test'
+import {
+	captureError,
+	collectTexts,
+	createRecorder,
+	invokeUnchecked,
+	requireValue,
+} from '@orkestrel/test'
 
 // ---------------------------------------------------------------------------
 // General primitives
@@ -504,22 +510,6 @@ export const RATER_VOCABULARY: ReadonlySet<string> = new Set([
 	...REASON_REFUSAL_CAUSES,
 ])
 
-/** Collects the strings under a value, its keys too when asked, and none under a skipped key. */
-export function collectStrings(
-	value: unknown,
-	keys: boolean,
-	skip: ReadonlySet<string>,
-	seen: Set<unknown>,
-): readonly string[] {
-	if (typeof value === 'string') return [value]
-	if (seen.has(value) || (!isArray(value) && !isRecord(value))) return []
-	seen.add(value)
-	if (isArray(value)) return value.flatMap((entry) => collectStrings(entry, keys, skip, seen))
-	return Object.entries(value)
-		.filter(([key]) => !skip.has(key))
-		.flatMap(([key, entry]) => [...(keys ? [key] : []), ...collectStrings(entry, keys, skip, seen)])
-}
-
 /** Lists the strings of a result outside `trace` that no source of its run holds. */
 export function listUnowned(run: RaterRun): readonly string[] {
 	const { result } = run
@@ -529,15 +519,13 @@ export function listUnowned(run: RaterRun): readonly string[] {
 		...result.lines.flatMap((line) => [line.worksheet.faults, line.worksheet.repairs]),
 	]
 	const owned = new Set([
-		...collectStrings(run.definition, true, new Set(), new Set()),
-		...collectStrings(run.subject, true, new Set(), new Set()),
-		...collectStrings(entries, true, new Set(), new Set()),
+		...collectTexts(run.definition, { keyed: true }),
+		...collectTexts(run.subject, { keyed: true }),
+		...collectTexts(entries, { keyed: true }),
 		...RATER_VOCABULARY,
 		...(run.thrown === undefined ? [] : [run.thrown]),
 	])
-	return collectStrings(result, false, new Set(['trace']), new Set()).filter(
-		(text) => !owned.has(text),
-	)
+	return collectTexts(result, { exclude: ['trace'] }).filter((text) => !owned.has(text))
 }
 
 /** Selects the run a fixture named, and throws when none holds the name. */

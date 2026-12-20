@@ -17,7 +17,6 @@ import {
 	buildRaterLifecycleScenarios,
 	buildRatingMatrixCases,
 	buildSettlementMatrixCases,
-	collectStrings,
 	createAnsweredResult,
 	createLyingResult,
 	createRaterLifecycleContext,
@@ -307,27 +306,6 @@ describe('setup — answers that lie', () => {
 })
 
 describe('setup — the ownership proof', () => {
-	it('collects the strings under a value, its keys when asked, and none under a skipped key', () => {
-		const value = { name: 'a', trace: ['t'], nested: [{ id: 'b' }], count: 3 }
-		expect(collectStrings(value, false, new Set(), new Set())).toEqual(['a', 't', 'b'])
-		expect(collectStrings(value, false, new Set(['trace']), new Set())).toEqual(['a', 'b'])
-		expect(collectStrings(value, true, new Set(['trace']), new Set())).toEqual([
-			'name',
-			'a',
-			'nested',
-			'id',
-			'b',
-			'count',
-		])
-	})
-
-	it('reads a cycle once and a leaf that is no string as nothing', () => {
-		const cycle: Record<string, unknown> = { name: 'a' }
-		cycle.self = cycle
-		expect(collectStrings(cycle, false, new Set(), new Set())).toEqual(['a'])
-		expect(collectStrings(7, false, new Set(), new Set())).toEqual([])
-	})
-
 	it('runs a rating beside its input, and flags a string no source holds', () => {
 		const run = runRating('plain', [createLine('a', 10)], createSubject())
 		expect(listUnowned(run)).toEqual([])
